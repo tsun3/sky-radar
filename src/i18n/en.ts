@@ -233,7 +233,8 @@ export const en: Record<MsgKey, string> = {
   'corner.agoLong': '{t} ago',
   'settings.statusDemo': 'Showing sample data. Turn off demo mode to go back to live data.',
   'a11y.sourceStatus': 'Data source status: {s}',
-  'settings.blockedHint': 'adsb.fi does not accept connections from the Cloudflare relay. Put the relay on Vercel as described in the README and enter its URL as the relay URL.',
+  'settings.blockedHint': 'adsb.fi does not accept connections from the Cloudflare relay. Put the relay on Vercel (free) and enter its URL as the relay URL.',
+  'settings.setupLink': 'Open the steps (README, in Japanese)',
   'msg.mapFailed': 'Could not load the map. Showing the radar without it.',
   'a11y.scope': 'Radar scope. Tap an aircraft to select it',
 

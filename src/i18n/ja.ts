@@ -231,7 +231,8 @@ export const ja = {
   'corner.agoLong': '{t}前',
   'settings.statusDemo': 'サンプルデータを表示中です。実データに戻すには「デモモード」をオフにしてください。',
   'a11y.sourceStatus': 'データ元の状態: {s}',
-  'settings.blockedHint': 'adsb.fi は Cloudflare の中継からの接続を受け付けません。README の手順で Vercel に中継を置き、その URL を「中継URL」に入れてください。',
+  'settings.blockedHint': 'adsb.fi は Cloudflare の中継からの接続を受け付けません。Vercel に中継を置き（無料）、その URL を「中継URL」に入れてください。',
+  'settings.setupLink': 'README の手順を開く',
   'msg.mapFailed': '地図を読み込めませんでした。地図なしで表示します。',
   'a11y.scope': 'レーダー画面。機体をタップすると選択します',
 

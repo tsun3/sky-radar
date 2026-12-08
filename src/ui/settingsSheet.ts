@@ -87,6 +87,9 @@ function button(key: MsgKey, cls: string, onClick: () => void): HTMLButtonElemen
   return b;
 }
 
+/** README steps for putting the relay on Vercel (adsb.fi refuses the Cloudflare relay). */
+const VERCEL_STEPS_URL = 'https://github.com/tsun3/sky-radar#2-中継を-vercel-に置く実データの表示に必要';
+
 /** Settings bottom sheet (native <dialog>). Rebuilt on every open and after each change. */
 export class SettingsSheet {
   readonly root: HTMLDialogElement;
@@ -101,10 +104,11 @@ export class SettingsSheet {
     close.addEventListener('click', () => this.close());
     this.body = el('div', { class: 'sheet-body' });
     this.statusBox = el('div', { class: 'src-status' });
+    // showModal() focuses the title rather than ×: iOS Safari would draw the keyboard focus ring on × after a tap.
     this.root = el(
       'dialog',
       { class: 'sheet', attrs: { 'aria-labelledby': 'sheet-title' } },
-      el('div', { class: 'sheet-head' }, el('h2', { i18n: 'settings.title', attrs: { id: 'sheet-title' } }), close),
+      el('div', { class: 'sheet-head' }, el('h2', { i18n: 'settings.title', attrs: { id: 'sheet-title', tabindex: '-1', autofocus: '' } }), close),
       this.body,
     );
     // Tap on the backdrop closes the sheet.
@@ -287,7 +291,12 @@ export class SettingsSheet {
     );
     this.statusBox.replaceChildren(
       ...(demo ? [hint(t('settings.statusDemo'), 'status')] : [list]),
-      ...(blocked ? [hint(t('settings.blockedHint'), 'hint warn')] : []),
+      ...(blocked
+        ? [
+            hint(t('settings.blockedHint'), 'hint warn'),
+            el('a', { class: 'btn setup-link', text: t('settings.setupLink'), attrs: { href: VERCEL_STEPS_URL, target: '_blank', rel: 'noopener' } }),
+          ]
+        : []),
     );
   }
 

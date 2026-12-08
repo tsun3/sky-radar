@@ -1640,6 +1640,9 @@ p {
   font-weight: 700;
   letter-spacing: 0.1em;
 }
+.sheet-head h2:focus {
+  outline: none;
+}
 .sheet-body {
   flex: 1 1 auto;
   padding: 4px 16px calc(24px + var(--sab));
@@ -1793,6 +1796,14 @@ input.bad {
 }
 .hint.warn {
   color: var(--warn);
+}
+a.btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+.setup-link {
+  margin-top: 8px;
 }
 .row {
   display: flex;
