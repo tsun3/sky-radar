@@ -156,6 +156,19 @@ export function defaultRelayUrl(): string {
   return '';
 }
 
+/**
+ * Tidy a relay URL as typed or pasted: spaces, trailing slashes and the
+ * `/health` check page are dropped, and a bare host name gets https://.
+ */
+export function cleanRelayUrl(v: string): string {
+  let u = v.trim().replace(/\/+$/, '');
+  u = u.replace(/\/health$/i, '').replace(/\/+$/, '');
+  if (u && !/^[a-z][a-z0-9+.-]*:\/\//i.test(u) && !u.startsWith('/') && /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?(\/|$)/i.test(u)) {
+    u = `https://${u}`;
+  }
+  return u;
+}
+
 export function effectiveRelayUrl(s: Settings): string {
   return s.relayUrl.trim() || defaultRelayUrl();
 }

@@ -5,7 +5,7 @@ import { t, type Lang, type MsgKey } from '../i18n';
 import { fmtNum, UNIT_LABEL, units, type Units } from '../i18n/format';
 import { MAP_CREDITS } from '../map/style';
 import { PRESETS } from '../state/presets';
-import { defaultRelayUrl, INTERVAL_CHOICES, type Settings } from '../state/settings';
+import { cleanRelayUrl, defaultRelayUrl, INTERVAL_CHOICES, type Settings } from '../state/settings';
 import type { LocationMode, Observer, SourceSetting } from '../types';
 import { el, icon, ICONS } from './dom';
 import { sourceLines } from './sourceStatus';
@@ -239,7 +239,7 @@ export class SettingsSheet {
     const dflt = defaultRelayUrl();
     const relay = textInput(s.relayUrl, { type: 'url', inputmode: 'url', placeholder: dflt || 'https://sky-radar-relay.example.workers.dev' });
     const relaySave = button('settings.save', '', () => {
-      this.host.update({ relayUrl: relay.value.trim() });
+      this.host.update({ relayUrl: cleanRelayUrl(relay.value) });
       this.host.toast(t('settings.saved'));
     });
 

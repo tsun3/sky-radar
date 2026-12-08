@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { loadSettings, saveSettings } from '../src/state/settings';
+import { cleanRelayUrl, loadSettings, saveSettings } from '../src/state/settings';
 
 const store = new Map<string, string>();
 (globalThis as { localStorage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> }).localStorage = {
@@ -56,5 +56,22 @@ describe('settings', () => {
     store.set('skyradar.settings.v1', JSON.stringify({ altMinFt: 1e9, altMaxFt: 1e9 }));
     s = loadSettings();
     expect([s.altMinFt, s.altMaxFt]).toEqual([0, null]);
+  });
+});
+
+describe('cleanRelayUrl', () => {
+  it('drops spaces, trailing slashes and the /health page', () => {
+    expect(cleanRelayUrl('  https://sky-radar-ab12.vercel.app/  ')).toBe('https://sky-radar-ab12.vercel.app');
+    expect(cleanRelayUrl('https://sky-radar-ab12.vercel.app/health')).toBe('https://sky-radar-ab12.vercel.app');
+    expect(cleanRelayUrl('https://sky-radar-ab12.vercel.app/Health/')).toBe('https://sky-radar-ab12.vercel.app');
+    expect(cleanRelayUrl('https://relay.example.com/sub/health')).toBe('https://relay.example.com/sub');
+  });
+
+  it('adds https:// to a bare host name only', () => {
+    expect(cleanRelayUrl('sky-radar-ab12.vercel.app')).toBe('https://sky-radar-ab12.vercel.app');
+    expect(cleanRelayUrl('localhost:8787')).toBe('localhost:8787');
+    expect(cleanRelayUrl('http://localhost:8787/')).toBe('http://localhost:8787');
+    expect(cleanRelayUrl('/relay')).toBe('/relay');
+    expect(cleanRelayUrl('   ')).toBe('');
   });
 });
