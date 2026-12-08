@@ -10,7 +10,12 @@
     <meta name="color-scheme" content="dark" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <!--
+      No apple-mobile-web-app-status-bar-style: with black-translucent, an iOS 26/27 Home Screen app
+      blurs the status bar and the top bar, and leaves a status-bar-tall band empty at the bottom.
+      Without it the page starts below the status bar, which iOS fills with the colour of the
+      sticky .topbar. iOS reads this tag when the icon is added, so re-add the icon after a change.
+    -->
     <meta name="apple-mobile-web-app-title" content="上空レーダー" />
     <meta name="format-detection" content="telephone=no" />
     <link rel="manifest" href="./manifest.webmanifest" />

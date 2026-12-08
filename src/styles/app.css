@@ -102,7 +102,9 @@ p {
   inset: 0;
   display: flex;
   flex-direction: column;
-  padding: var(--sat) var(--sar) var(--sab) var(--sal);
+  /* At most 20px above the home indicator (as on iPad), not the 34px of iPhone portrait:
+     the footer is text, and the scope gets the room. */
+  padding: var(--sat) var(--sar) min(var(--sab), 20px) var(--sal);
   background:
     radial-gradient(120% 55% at 50% 42%, rgba(18, 52, 64, 0.32), transparent 70%),
     var(--bg);
@@ -110,12 +112,17 @@ p {
 
 /* ---------------------------------------------------------------- top bar */
 .topbar {
+  /* An opaque, full-width sticky bar at the top: in a Home Screen app iOS colours the status bar
+     from such a bar and drops its blur. Nothing scrolls here, so sticky changes no layout. */
+  position: sticky;
+  top: 0;
   flex: none;
   display: flex;
   align-items: center;
   gap: 2px;
   height: 50px;
   padding: 0 4px 0 14px;
+  background-color: var(--bg);
 }
 .tb-left {
   flex: 1 1 auto;
