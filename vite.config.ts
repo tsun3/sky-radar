@@ -1,6 +1,6 @@
 import { defineConfig, type Connect, type Plugin } from 'vite';
 import pkg from './package.json' with { type: 'json' };
-import relay from './worker/src/index.ts';
+import { handleNode } from './worker/src/node.ts';
 
 /**
  * In development the Cloudflare Worker relay is replaced by the very same
@@ -8,29 +8,8 @@ import relay from './worker/src/index.ts';
  * (On machines that need an HTTPS proxy, start Vite with NODE_USE_ENV_PROXY=1.)
  */
 function devRelay(): Plugin {
-  const handler: Connect.NextHandleFunction = async (req, res) => {
-    try {
-      const url = new URL(req.url ?? '/', 'http://localhost');
-      const headers = new Headers();
-      for (const [k, v] of Object.entries(req.headers)) {
-        if (typeof v === 'string') headers.set(k, v);
-      }
-      const request = new Request(url.toString(), { method: req.method, headers });
-      const env = {
-        ALLOWED_ORIGINS: '*',
-        ADSBLOL_API_KEY: process.env.ADSBLOL_API_KEY ?? '',
-        CACHE_TTL: '3',
-      };
-      const response = await relay.fetch(request, env, { waitUntil() {} });
-      res.statusCode = response.status;
-      response.headers.forEach((value, key) => res.setHeader(key, value));
-      res.end(Buffer.from(await response.arrayBuffer()));
-    } catch (err) {
-      res.statusCode = 502;
-      res.setHeader('Content-Type', 'text/plain');
-      res.end(String(err));
-    }
-  };
+  const env = { ALLOWED_ORIGINS: '*', ADSBLOL_API_KEY: process.env.ADSBLOL_API_KEY ?? '', CACHE_TTL: '3' };
+  const handler: Connect.NextHandleFunction = (req, res) => void handleNode(req, res, env);
   return {
     name: 'sky-radar-dev-relay',
     configureServer(server) {

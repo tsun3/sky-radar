@@ -8,6 +8,7 @@ import { PRESETS } from '../state/presets';
 import { defaultRelayUrl, INTERVAL_CHOICES, type Settings } from '../state/settings';
 import type { LocationMode, Observer, SourceSetting } from '../types';
 import { el, icon, ICONS } from './dom';
+import { sourceLines } from './sourceStatus';
 
 export interface SheetHost {
   settings(): Settings;
@@ -15,6 +16,10 @@ export interface SheetHost {
   update(patch: Partial<Settings>): void;
   adsbxKey(): string;
   setAdsbxKey(key: string): void;
+  /** Relay URL in use (the setting, else the built-in one). */
+  relayUrl(): string;
+  /** Sample data shown (setting or URL). */
+  demo(): boolean;
   feedStatus(): FeedStatus;
   observer(): Observer;
   /** Current GPS status line, e.g. "精度 ±12 m". */
@@ -86,11 +91,16 @@ function button(key: MsgKey, cls: string, onClick: () => void): HTMLButtonElemen
 export class SettingsSheet {
   readonly root: HTMLDialogElement;
   private readonly body: HTMLElement;
+  /** Live state of the data sources; kept across re-renders and refreshed while open. */
+  private readonly statusBox: HTMLElement;
+  private statusKey = '';
+  private sourceSec: HTMLElement | null = null;
 
   constructor(private readonly host: SheetHost) {
     const close = el('button', { class: 'tb-btn', i18nAria: 'btn.close', attrs: { type: 'button' } }, icon(ICONS.close, 20));
     close.addEventListener('click', () => this.close());
     this.body = el('div', { class: 'sheet-body' });
+    this.statusBox = el('div', { class: 'src-status' });
     this.root = el(
       'dialog',
       { class: 'sheet', attrs: { 'aria-labelledby': 'sheet-title' } },
@@ -107,10 +117,19 @@ export class SettingsSheet {
     return this.root.open;
   }
 
-  open(): void {
+  /** Open the sheet, at the top or at the data source section. */
+  open(at: 'top' | 'source' = 'top'): void {
     this.render();
     if (!this.root.open) this.root.showModal();
     this.body.scrollTop = 0;
+    if (at === 'source' && this.sourceSec) {
+      this.body.scrollTop = this.sourceSec.getBoundingClientRect().top - this.body.getBoundingClientRect().top;
+    }
+  }
+
+  /** Refresh the live parts (source status) while the sheet is open. */
+  tick(now: number = Date.now()): void {
+    if (this.root.open) this.fillStatus(now);
   }
 
   close(): void {
@@ -127,6 +146,7 @@ export class SettingsSheet {
 
   private render(): void {
     const s = this.host.settings();
+    this.statusKey = '';
     this.body.replaceChildren(
       this.location(s),
       this.source(s),
@@ -230,23 +250,44 @@ export class SettingsSheet {
       this.sync();
     });
 
-    const q = this.host.feedStatus().quota;
-    const quotaLines: HTMLElement[] = [];
-    if (this.host.adsbxKey()) {
-      quotaLines.push(hint(`${PROVIDERS.adsbx.label}: ${t('settings.quota', { n: fmtNum(adsbxRemaining()) })}`, 'status'));
-    }
-    if (q && q.provider !== 'adsbx') {
-      quotaLines.push(hint(`${PROVIDERS[q.provider].label}: ${t('settings.quota', { n: fmtNum(q.remaining) })}`, 'status'));
-    }
-
-    return section(
+    this.fillStatus(Date.now());
+    this.sourceSec = section(
       'settings.source',
+      el('div', { class: 'sub first' }, el('span', { class: 'flabel', i18n: 'settings.status' }), this.statusBox),
       sel,
       el('div', { class: 'sub' }, el('span', { class: 'flabel', i18n: 'settings.relay' }), el('div', { class: 'row' }, relay, relaySave)),
       hint(`${t('settings.relayHint')} ${dflt ? t('settings.relayDefault', { u: dflt }) : t('settings.relayNone')}`),
       el('div', { class: 'sub' }, el('span', { class: 'flabel', i18n: 'settings.adsbxKey' }), el('div', { class: 'row' }, key, keySave, keyClear)),
       hint(t('settings.adsbxHint')),
-      ...quotaLines,
+    );
+    return this.sourceSec;
+  }
+
+  /** One line per data source: state, quota left, and what to do when adsb.fi refuses the relay. */
+  private fillStatus(now: number): void {
+    const s = this.host.settings();
+    const st = this.host.feedStatus();
+    const demo = this.host.demo();
+    const key = this.host.adsbxKey();
+    const lines = demo ? [] : sourceLines(s.source, this.host.relayUrl(), key, st.health, now);
+    for (const l of lines) {
+      if (l.state === 'bad') continue;
+      const left =
+        l.id === 'adsbx' ? (key.trim() ? adsbxRemaining() : undefined) : st.quota?.provider === l.id ? st.quota.remaining : undefined;
+      if (left !== undefined) l.text += ` · ${t('settings.quota', { n: fmtNum(left) })}`;
+    }
+    const blocked = !demo && lines.some((l) => l.id === 'adsbfi' && st.health.adsbfi?.problem === 'blocked');
+    const sig = JSON.stringify([demo, lines, blocked, t('settings.statusDemo')]);
+    if (sig === this.statusKey) return;
+    this.statusKey = sig;
+    const list = el(
+      'ul',
+      { class: lines.some((l) => l.id === 'adsbx') ? 'src-lines long' : 'src-lines' },
+      ...lines.map((l) => el('li', { class: `s-${l.state}` }, el('b', { text: l.label }), el('span', { text: l.text }))),
+    );
+    this.statusBox.replaceChildren(
+      ...(demo ? [hint(t('settings.statusDemo'), 'status')] : [list]),
+      ...(blocked ? [hint(t('settings.blockedHint'), 'hint warn')] : []),
     );
   }
 

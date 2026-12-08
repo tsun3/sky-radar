@@ -140,6 +140,13 @@ export function fmtDuration(sec: number): string {
   return getLang() === 'ja' ? `${m}${t('unit.min')}${r}${t('unit.s')}` : `${m} ${t('unit.min')} ${r} ${t('unit.s')}`;
 }
 
+/** A wait or an age, coarse: "40秒", "12分", "13時間" / "40 s", "12 min", "13 h" (rounded up). */
+export function fmtWait(ms: number): string {
+  const s = Math.max(1, Math.ceil(ms / 1000));
+  const [n, unit] = s < 60 ? [s, t('unit.s')] : s < 3600 ? [Math.ceil(s / 60), t('unit.min')] : [Math.ceil(s / 3600), t('unit.h')];
+  return getLang() === 'ja' ? `${n}${unit}` : `${n} ${unit}`;
+}
+
 export function fmtCoord(lat: number, lon: number): string {
   const ns = lat >= 0 ? 'N' : 'S';
   const ew = lon >= 0 ? 'E' : 'W';

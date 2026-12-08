@@ -6,7 +6,7 @@ import { TrackStore } from './data/tracks';
 import { FT_TO_M, haversine, NM_TO_M, normDeg } from './geo/geo';
 import { declinationDeg } from './geo/magnetic';
 import { getLang, setLang, t, type Lang } from './i18n';
-import { distUnitM, fmtCoord, fmtNum, fmtRange, fmtRangeValue, setUnitOverride, UNIT_LABEL, units } from './i18n/format';
+import { distUnitM, fmtCoord, fmtNum, fmtRange, fmtRangeValue, fmtWait, setUnitOverride, UNIT_LABEL, units } from './i18n/format';
 import { BackgroundMap, type MapFailure, type MapView } from './map/BackgroundMap';
 import { RadarView } from './radar/RadarView';
 import { clampRange, ringStep, snapRange, stepRange } from './radar/scale';
@@ -21,7 +21,8 @@ import { el, translateTree } from './ui/dom';
 import { FilterBar } from './ui/filters';
 import { Footer } from './ui/footer';
 import { SettingsSheet } from './ui/settingsSheet';
-import { TargetCard } from './ui/targetCard';
+import { sourceLines } from './ui/sourceStatus';
+import { TargetCard, type CardProblem } from './ui/targetCard';
 import { Banner, Toaster } from './ui/toast';
 import { TopBar, type LiveState } from './ui/topbar';
 
@@ -110,6 +111,7 @@ export class App {
     this.topbar = new TopBar({
       onLang: () => this.update({ lang: getLang() === 'ja' ? 'en' : 'ja' }),
       onSettings: () => this.sheet.open(),
+      onSource: () => this.sheet.open('source'),
     });
     this.filters = new FilterBar((f) => this.update({ filter: f }));
     this.filters.setActive(this.s.filter);
@@ -128,12 +130,18 @@ export class App {
       onMap: () => this.toaster.show(t('mode.mapSoon')),
     });
     stageWrap.append(this.banner.root, this.toaster.root);
-    this.card = new TargetCard(() => this.onTap(null));
+    this.card = new TargetCard({
+      onRelease: () => this.onTap(null),
+      onSettings: () => this.sheet.open('source'),
+      onSample: () => this.update({ demo: true }),
+    });
     this.footer = new Footer();
     this.sheet = new SettingsSheet({
       settings: () => this.s,
       update: (p) => this.update(p),
       adsbxKey: () => this.adsbxKey,
+      relayUrl: () => effectiveRelayUrl(this.s),
+      demo: () => this.isDemo(),
       setAdsbxKey: (k) => {
         this.adsbxKey = k;
         saveAdsbxKey(k);
@@ -283,7 +291,7 @@ export class App {
       this.session.demo = undefined;
       this.tracks.clear();
       this.lockedHex = null;
-      this.feed.resetProviders();
+      this.feed.resetProviders(true);
       this.feed.refresh(0);
     }
     if (patch.source !== undefined || patch.relayUrl !== undefined) {
@@ -393,7 +401,9 @@ export class App {
   }
 
   private onStatus(st: FeedStatus): void {
-    if (st.rateLimited && Date.now() - this.lastRateToast > 60_000) {
+    // Only when another source took over; a failure with no fallback shows in the card.
+    const fellBack = st.state === 'ok' && st.rateLimited !== undefined && st.rateLimited !== st.provider;
+    if (fellBack && st.rateLimited && Date.now() - this.lastRateToast > 60_000) {
       this.lastRateToast = Date.now();
       this.toaster.show(t('msg.rateLimited', { p: PROVIDERS[st.rateLimited].label }));
     }
@@ -537,6 +547,21 @@ export class App {
     }
   }
 
+  /** Why no live data can be shown (none in demo mode or while data arrives). */
+  private cardProblem(st: FeedStatus, demo: boolean, live: LiveState, now: number): CardProblem | null {
+    if (demo) return null;
+    if (st.error === 'noRelay') {
+      return { title: t('card.noRelay'), detail: t('card.noRelayHint'), lines: [], sample: true };
+    }
+    if (live !== 'error') return null;
+    return {
+      title: t('card.noData'),
+      detail: t('card.noDataRetry'),
+      lines: sourceLines(this.s.source, effectiveRelayUrl(this.s), this.adsbxKey, st.health, now),
+      sample: true,
+    };
+  }
+
   private updateUi(now: number, obs: Observer, heading: number | null = this.headingTrue(obs)): void {
     const st = this.feed.getStatus();
     const demo = this.isDemo();
@@ -556,13 +581,22 @@ export class App {
       const g = this.gps.state;
       this.corners.setLocation(t('corner.gps'), this.gpsDetail(), g === 'denied' || g === 'unavailable');
     }
-    const srcName = demo ? t('status.sample') : st.provider && st.provider !== 'demo' ? PROVIDERS[st.provider].label : t('corner.none');
+    const problem = this.cardProblem(st, demo, live, now);
+    const provider = st.provider && st.provider !== 'demo' ? st.provider : undefined;
+    const srcName = demo
+      ? t('status.sample')
+      : problem
+        ? t('corner.failed')
+        : provider
+          ? PROVIDERS[provider].label
+          : t('corner.none');
     let updated = t('corner.none');
-    if (st.lastOk !== undefined) {
-      const ago = Math.max(0, Math.round((now - st.lastOk) / 1000));
-      updated = `${t('corner.updated')} ${t('corner.ago', { s: ago })}`;
+    if (st.lastOk !== undefined && (demo || provider)) {
+      const ms = Math.max(0, now - st.lastOk);
+      const ago = ms < 60_000 ? t('corner.ago', { s: Math.round(ms / 1000) }) : t('corner.agoLong', { t: fmtWait(ms) });
+      updated = `${t('corner.updated')} ${ago}`;
     }
-    this.corners.setSource(srcName, updated, live);
+    this.corners.setSource(srcName, updated, problem ? 'error' : live);
 
     // Filter counts (aircraft inside the range).
     const inRange = this.scene.filter((it) => it.distM <= rangeM).map((it) => it.tr.ac);
@@ -578,6 +612,8 @@ export class App {
     this.card.update({
       item: item ?? null,
       info: item ? targetInfo(item, obs) : null,
+      loading: !demo && (st.state === 'idle' || st.state === 'loading') && st.lastOk === undefined,
+      problem,
       locked: this.lockedHex !== null && this.lockedHex === hex,
       inRange: item ? item.distM <= rangeM : true,
       headingDeg: heading,
@@ -585,13 +621,12 @@ export class App {
       now,
     });
 
-    this.footer.set(st.provider && st.provider !== 'demo' ? st.provider : undefined, demo, this.mapWanted());
+    this.footer.set(provider, demo, this.mapWanted());
+    this.sheet.tick(now);
 
-    // Problems worth a banner.
+    // Location problems get a banner; data problems are shown in the card.
     const openSettings = (): void => this.sheet.open();
-    if (!demo && st.error === 'noRelay') this.banner.set(t('msg.noRelay'), openSettings);
-    else if (!demo && live === 'error' && st.error === 'allFailed') this.banner.set(t('msg.allFailed'), openSettings);
-    else if (!this.session.loc && this.s.locMode === 'gps' && this.gps.state === 'denied') this.banner.set(t('msg.gpsDenied'), openSettings);
+    if (!this.session.loc && this.s.locMode === 'gps' && this.gps.state === 'denied') this.banner.set(t('msg.gpsDenied'), openSettings);
     else if (!this.session.loc && this.s.locMode === 'gps' && this.gps.state === 'unavailable' && !this.lastFix)
       this.banner.set(t('msg.gpsUnavailable'), openSettings);
     else this.banner.set(null);

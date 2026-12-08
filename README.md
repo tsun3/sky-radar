@@ -72,16 +72,51 @@ iPhone の Safari でホーム画面に追加して使う、上空の航空機�
 - airplanes.live は有料またはフィーダー限定になったため使っていません。
 - ADS-B などを発信していない機体は表示されません。
 
-## 中継（Cloudflare Worker）について
+## 中継について
 
 adsb.fi と adsb.lol の API は、ブラウザからの直接呼び出し（CORS）を許可していません。
-そのため、Cloudflare Workers で動く小さな中継（`worker/`）を経由します。中継の動作は次のとおりです。
+そのため、小さな中継（`worker/`）を経由します。同じコードが次の 3 か所で動きます。
 
-- 許可したオリジン（GitHub Pages と localhost）にだけ応答し、CORS ヘッダを付けます
-- 応答を 3 秒キャッシュし、上流へは 1 秒に 1 回までしか送りません
-- 開発中は、同じ中継コードが Vite の開発サーバーの `/relay` で動きます
+| 置き場所 | adsb.fi | adsb.lol | 用途 |
+| --- | --- | --- | --- |
+| **Vercel**（Node.js 関数、東京リージョン） | ○ | ○ | **公開用（おすすめ）** |
+| Cloudflare Workers | ×（拒否される） | ○ | adsb.lol だけでよい場合 |
+| Vite の開発サーバー（`/relay`） | ○ | ○ | 開発用 |
 
-Cloudflare の無料プラン（1 日 10 万リクエスト）で足ります。
+adsb.fi は、Cloudflare Workers からの接続を Cloudflare のブロック画面（HTTP 403）で拒否します。
+そのため、adsb.fi を使うには中継を Vercel に置きます（手順は「GitHub Pages への公開手順」の 2）。
+
+中継の動作は次のとおりです。
+
+- 許可したオリジン（GitHub Pages と localhost。`worker/wrangler.toml` の `ALLOWED_ORIGINS`）にだけ応答し、CORS ヘッダを付けます
+- 決まった道筋だけを転送します（何でも中継するプロキシではありません）
+- 応答を 3 秒キャッシュし（Cloudflare のみ）、上流へはデータ元ごとに 1 秒に 1 回までしか送りません
+- データ元がブロック画面（HTML）を返したときは、`X-Relay-Error: blocked` を付けた JSON に置き換えます。アプリはこれを見て「中継からの接続を拒否されています」と表示します
+
+| 道筋 | 転送先 |
+| --- | --- |
+| `/fi/{緯度}/{経度}/{半径nm}` | adsb.fi `/api/v3/lat/…/lon/…/dist/…`（範囲内の機体） |
+| `/lol/{緯度}/{経度}/{半径nm}` | adsb.lol `/v2/point/…`（範囲内の機体） |
+| `/fi/hex\|callsign\|reg/{値}` | adsb.fi `/api/v2/hex\|callsign\|registration/…`（検索） |
+| `/lol/hex\|callsign\|reg\|type/{値}` | adsb.lol `/v2/hex\|callsign\|reg\|type/…`（検索） |
+| `/health` | 動作確認（`{"ok":true,…}`） |
+
+Vercel の Hobby プラン（個人・非商用は無料）と Cloudflare の無料プランのどちらでも足ります。
+
+### データが表示されないとき
+
+カードに「データを取得できません」と、データ元ごとの状態が表示されます。上部の **LIVE／エラー** 表示を押すと、設定画面の「データ元の状態」が開きます。
+
+| 表示 | 原因と対処 |
+| --- | --- |
+| 中継からの接続を拒否されています | adsb.fi が中継（Cloudflare）を拒否しています。中継を Vercel に置いてください |
+| 今日の利用上限に達しました（○時間後に回復） | adsb.lol の無料枠（中継の IP ごとに 1 日 500 回）を使い切りました。回復を待つか、API キーを設定します |
+| 回数制限中（○後に再開） | 短時間の回数制限です。自動で再開します |
+| 中継URLが未設定です | 設定の「中継URL」に入力してください |
+| 接続できません／応答がありません | オフラインか、中継 URL が間違っています。`中継URL/health` を開いて確かめてください |
+| APIキーが無効です | ADS-B Exchange のキーを確かめてください |
+
+カードの「サンプルを見る」を押すと、サンプルデータで動作を確かめられます（設定の「デモモード」をオフにすると実データに戻ります）。
 
 ## 開発
 
@@ -115,7 +150,25 @@ HTTPS プロキシが必要なネットワークでは、`NODE_USE_ENV_PROXY=1 n
 
 リポジトリの **Settings → Pages → Build and deployment** で、Source を **GitHub Actions** にします。
 
-### 2. 中継を自動でデプロイする設定（実データの表示に必要）
+### 2. 中継を Vercel に置く（実データの表示に必要）
+
+1. [vercel.com](https://vercel.com/signup) で **Continue with GitHub** を選び、Hobby プラン（無料）でアカウントを作ります。
+2. ダッシュボードの **Add New… → Project** で、リポジトリ `tsun3/sky-radar` の **Import** を押します（一覧にないときは **Adjust GitHub App Permissions** でこのリポジトリへのアクセスを許可します）。
+3. 設定は変えずに **Deploy** を押します。ビルド方法は `vercel.json` に書いてあります（Framework Preset は「Other」のままで構いません）。
+4. **Continue to Dashboard** で開くプロジェクトのページの **Domains** に表示される URL（例：`https://sky-radar-xxxx.vercel.app`）を控えます。末尾に `/health` を付けて開き、`{"ok":true,…}` が出ることを確かめます。
+   デプロイごとの長い URL（`sky-radar-<ランダムな文字>-<アカウント名>.vercel.app`）は Vercel へのログインが必要なため、アプリからは使えません。
+5. GitHub の **Settings → Secrets and variables → Actions → Variables** タブで **New repository variable** を押し、名前 `RELAY_URL`、値に手順 4 の URL（`/health` と末尾の `/` は付けない）を登録します。
+6. 「3. デプロイする」の手順で公開し直すと、アプリがこの中継を使います。
+
+- すぐに試すだけなら、アプリの **設定 → データ元 → 中継URL** に手順 4 の URL を入れて **保存** しても使えます（その端末だけ）。
+- 任意：adsb.lol の API キーがある場合は、Vercel のプロジェクトの **Settings → Environment Variables** に `ADSBLOL_API_KEY` を登録し、**Deployments** から再デプロイします。キーはブラウザには送られません。
+- Vercel は `main` に push するたびに中継を自動で更新します。
+- 中継は東京リージョン（`hnd1`）で動きます。変えるときは、環境変数 `RELAY_REGION` を設定します。
+- ローカルで確かめるには `node scripts/build-vercel-relay.mjs` を実行します。`.vercel/output` に出力されます。
+
+### 2'. 中継を Cloudflare Workers に置く（任意。adsb.lol だけ使えます）
+
+Vercel を使う場合、この手順は不要です。
 
 1. Cloudflare のアカウントを作ります（無料）。
 2. ダッシュボードの **Workers & Pages** を一度開き、`workers.dev` のサブドメインを決めます（初回のみ）。
@@ -133,13 +186,11 @@ HTTPS プロキシが必要なネットワークでは、`NODE_USE_ENV_PROXY=1 n
 ワークフロー（`.github/workflows/deploy.yml`）は次の順に進みます。
 
 1. 型チェックとテスト
-2. 中継のデプロイ（シークレットがある場合のみ）→ `https://sky-radar-relay.<サブドメイン>.workers.dev`
-3. 中継の URL を埋め込んでビルド（`VITE_RELAY_URL`）
+2. Cloudflare Workers への中継のデプロイ（Cloudflare のシークレットがある場合のみ）
+3. 中継の URL を埋め込んでビルド（`VITE_RELAY_URL`）。リポジトリ変数 `RELAY_URL` があればそれを、なければ手順 2 の Worker の URL を使います
 4. GitHub Pages へ公開 → **https://tsun3.github.io/sky-radar/**
 
-`https://sky-radar-relay.<サブドメイン>.workers.dev/health` が `{"ok":true,…}` を返せば、中継は動いています。
-
-中継を手動でデプロイした場合（`cd worker && npx wrangler deploy`）や、別の場所に置いた場合も使えます。**Settings → Secrets and variables → Actions → Variables** に `RELAY_URL` を登録すると、ビルドでその URL が使われます。アプリの設定画面からも中継 URL を入力できます。
+中継を手動でデプロイした場合（`cd worker && npx wrangler deploy`）や、別の場所に置いた場合も、`RELAY_URL` に登録すればその URL が使われます。
 
 ### 4. iPhone のホーム画面に追加する
 
@@ -152,7 +203,8 @@ HTTPS プロキシが必要なネットワークでは、`NODE_USE_ENV_PROXY=1 n
 
 - ADS-B などを発信していない機体は表示されません（軍用機の多くや一部の小型機）。
 - 位置は数秒〜数十秒遅れることがあります。MLAT の位置は誤差が大きめです。
-- 無料 API には IP アドレスごとの利用制限があります。中継（Cloudflare）の出口 IP は他の利用者と共有される場合があり、制限に当たると自動で次のデータ元に切り替えます。
+- 無料 API には利用制限があります。adsb.fi は 1 秒に 1 回まで、adsb.lol はキーなしだと中継の IP ごとに 1 日 500 回まで（5 秒ごとの更新で約 40 分）です。中継の出口 IP は他の利用者と共有される場合があります。制限に当たると、自動で次のデータ元に切り替えます。
+- adsb.fi は Cloudflare Workers からの接続を拒否します。中継は Vercel に置いてください。
 - 1 回に取得する範囲は最大 250 nm（約 460 km）です。
 - 背景地図を表示している間は、地図データの通信が発生します（例：羽田周辺を 20 km で表示したときの初回は約 450 KB）。一度読み込んだ場所は、ブラウザのキャッシュから表示します。
 - OpenFreeMap は無保証の無料サービスです。地図を読み込めないときは、地図なしでレーダーを表示します。
@@ -183,7 +235,9 @@ src/
   ui/         上部バー、四隅の計器、フィルター、ターゲットカード、設定シート
   i18n/       日本語・英語の辞書、数値と単位の書式
   sensors/    GPS、コンパス
-worker/       Cloudflare Worker（CORS 中継）
+worker/       中継（Cloudflare Worker、Vercel 関数、開発サーバーで共通のコード）
+scripts/      Vercel 用の中継のビルド、アイコン生成
+vercel.json   Vercel のビルド設定（中継だけを置きます）
 tests/        Vitest
 ```
 

@@ -8,10 +8,34 @@ import { COLORS } from '../radar/RadarView';
 import type { SceneItem, TargetInfo } from '../radar/scene';
 import type { Aircraft } from '../types';
 import { el, setTabular, setText } from './dom';
+import type { SourceLine } from './sourceStatus';
+
+/** Why there is nothing to show, when it is not simply an empty sky. */
+export interface CardProblem {
+  title: string;
+  /** Smaller line under the title, e.g. "自動で再試行しています". */
+  detail: string;
+  /** State of each data source. */
+  lines: SourceLine[];
+  /** Offer the sample data (not in demo mode). */
+  sample: boolean;
+}
+
+export interface CardHandlers {
+  /** Release the tapped aircraft. */
+  onRelease(): void;
+  onSettings(): void;
+  /** Switch to the sample data. */
+  onSample(): void;
+}
 
 export interface CardData {
   item: SceneItem | null;
   info: TargetInfo | null;
+  /** No aircraft yet because the first answer is still on its way. */
+  loading: boolean;
+  /** Data cannot be fetched: shown instead of "no aircraft in range". */
+  problem: CardProblem | null;
   /** Picked by a tap (true) or the automatic nearest aircraft (false). */
   locked: boolean;
   /** Inside the radar range. */
@@ -86,15 +110,22 @@ export class TargetCard {
   private readonly sparkAlt: HTMLElement;
   private readonly meta = new Map<MetaId, HTMLElement>();
   private readonly cells = new Map<CellId, { val: HTMLElement; sub: HTMLElement }>();
+  private readonly emptyTitle: HTMLElement;
+  private readonly emptyHint: HTMLElement;
+  private readonly probTitle: HTMLElement;
+  private readonly probDetail: HTMLElement;
+  private readonly probList: HTMLElement;
+  private readonly probSample: HTMLButtonElement;
   private badgeKey = '';
   private sparkKey = '';
+  private probKey = '';
   private dpr = 1;
 
-  constructor(private readonly onRelease: () => void) {
+  constructor(h: CardHandlers) {
     this.tagText = el('span');
     this.tag = el('button', { class: 'card-tag', attrs: { type: 'button' } }, this.tagText);
     this.tag.addEventListener('click', () => {
-      if (this.root.classList.contains('locked')) this.onRelease();
+      if (this.root.classList.contains('locked')) h.onRelease();
     });
     this.call = el('span', { class: 'card-call' });
     this.type = el('div', { class: 'card-type' });
@@ -133,11 +164,24 @@ export class TargetCard {
       );
     }
 
-    const empty = el(
+    this.emptyTitle = el('p', { class: 'e1' });
+    this.emptyHint = el('p', { class: 'e2' });
+    const empty = el('div', { class: 'card-empty' }, this.emptyTitle, this.emptyHint);
+
+    // No data: what is wrong with each source, and a way out.
+    this.probTitle = el('p', { class: 'p1' });
+    this.probDetail = el('span', { class: 'p2' });
+    this.probList = el('ul', { class: 'p-list' });
+    const settings = el('button', { class: 'btn', i18n: 'msg.openSettings', attrs: { type: 'button' } });
+    settings.addEventListener('click', () => h.onSettings());
+    this.probSample = el('button', { class: 'btn ghost', i18n: 'card.showSample', attrs: { type: 'button' } });
+    this.probSample.addEventListener('click', () => h.onSample());
+    const problem = el(
       'div',
-      { class: 'card-empty' },
-      el('p', { class: 'e1', i18n: 'card.empty' }),
-      el('p', { class: 'e2', i18n: 'card.emptyHint' }),
+      { class: 'card-problem', attrs: { role: 'alert' } },
+      el('div', { class: 'p-head' }, this.probTitle, this.probDetail),
+      this.probList,
+      el('div', { class: 'p-act' }, settings, this.probSample),
     );
 
     this.root = el(
@@ -152,12 +196,21 @@ export class TargetCard {
       meta,
       grid,
       empty,
+      problem,
     );
   }
 
   update(d: CardData): void {
     const { item, info } = d;
-    this.root.classList.toggle('is-empty', !item || !info);
+    const none = !item || !info;
+    const problem = none ? d.problem : null;
+    this.root.classList.toggle('is-empty', none && !problem);
+    this.root.classList.toggle('is-problem', !!problem);
+    if (problem) this.showProblem(problem);
+    else if (none) {
+      setText(this.emptyTitle, t(d.loading ? 'card.loading' : 'card.empty'));
+      setText(this.emptyHint, d.loading ? '' : t('card.emptyHint'));
+    }
     if (!item || !info) {
       this.root.classList.remove('locked');
       return;
@@ -210,6 +263,21 @@ export class TargetCard {
     this.cpaCell(info);
 
     this.drawSpark(item, role, d.now);
+  }
+
+  private showProblem(p: CardProblem): void {
+    const key = JSON.stringify(p);
+    if (key === this.probKey) return;
+    this.probKey = key;
+    setText(this.probTitle, p.title);
+    setText(this.probDetail, p.detail);
+    this.probList.replaceChildren(
+      ...p.lines.map((l) =>
+        el('li', { class: `p-${l.state}` }, el('b', { text: l.label }), el('span', { text: l.text })),
+      ),
+    );
+    this.probList.classList.toggle('long', p.lines.some((l) => l.id === 'adsbx'));
+    this.probSample.hidden = !p.sample;
   }
 
   private cell(id: CellId, val: string, sub: string, dim = false): void {

@@ -15,6 +15,8 @@ const STATE_KEY: Record<LiveState, MsgKey> = {
 export interface TopBarHandlers {
   onLang(): void;
   onSettings(): void;
+  /** Tap on the live indicator: show the state of the data sources. */
+  onSource(): void;
 }
 
 /** Title, observer coordinates, live indicator, JA/EN switch and settings. */
@@ -27,7 +29,8 @@ export class TopBar {
   constructor(h: TopBarHandlers) {
     this.coord = el('div', { class: 'tb-coord' });
     this.liveText = el('span');
-    this.live = el('div', { class: 'tb-live', attrs: { role: 'status' } }, el('i', { attrs: { 'aria-hidden': 'true' } }), this.liveText);
+    this.live = el('button', { class: 'tb-live', attrs: { type: 'button' } }, el('i', { attrs: { 'aria-hidden': 'true' } }), this.liveText);
+    this.live.addEventListener('click', h.onSource);
 
     const lang = el('button', {
       class: 'tb-btn tb-lang',
@@ -56,6 +59,9 @@ export class TopBar {
 
   setLive(state: LiveState): void {
     if (this.live.dataset.state !== state) this.live.dataset.state = state;
-    setText(this.liveText, t(STATE_KEY[state]));
+    const text = t(STATE_KEY[state]);
+    setText(this.liveText, text);
+    const label = t('a11y.sourceStatus', { s: text });
+    if (this.live.getAttribute('aria-label') !== label) this.live.setAttribute('aria-label', label);
   }
 }

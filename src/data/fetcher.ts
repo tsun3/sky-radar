@@ -6,6 +6,38 @@ import type { TrackStore } from './tracks';
 
 export type FeedState = 'idle' | 'loading' | 'ok' | 'error' | 'paused';
 
+/** Why a provider's last request failed. */
+export type ProviderProblem =
+  /** The provider (or a firewall in front of it) refused the relay: an HTML block page. */
+  | 'blocked'
+  /** The daily quota is used up (HTTP 429 with no requests remaining). */
+  | 'quota'
+  /** Too many requests for now (HTTP 429). */
+  | 'rate'
+  /** The API key was refused (ADS-B Exchange). */
+  | 'auth'
+  /** Any other HTTP error. */
+  | 'http'
+  | 'timeout'
+  /** No connection (offline, relay unreachable, CORS). */
+  | 'network'
+  /** The answer could not be read. */
+  | 'data';
+
+/** Outcome of the last request to one provider. */
+export interface ProviderHealth {
+  ok: boolean;
+  /** Epoch ms of the last attempt. */
+  lastTry: number;
+  /** Epoch ms of the last success. */
+  lastOk?: number;
+  problem?: ProviderProblem;
+  /** HTTP status of the failed request. */
+  httpStatus?: number;
+  /** Epoch ms before which the provider is not tried again. */
+  retryAt?: number;
+}
+
 export interface FeedStatus {
   state: FeedState;
   provider?: ProviderId;
@@ -16,6 +48,8 @@ export interface FeedStatus {
   quota?: { provider: LiveProviderId; remaining: number; limit?: number };
   /** Provider that most recently answered 429. */
   rateLimited?: LiveProviderId;
+  /** Last outcome per provider tried. */
+  health: Partial<Record<LiveProviderId, ProviderHealth>>;
 }
 
 export interface FeedQuery {
@@ -45,19 +79,52 @@ const DEMO_INTERVAL_MS = 2000;
 const RETRY_MS = 5000;
 const TIMEOUT_MS = 10_000;
 const ADSBX_USAGE_KEY = 'skyradar.adsbxUsage';
+/** A provider that refuses the relay is asked again after this long. */
+const BLOCKED_COOLDOWN_MS = 30 * 60_000;
+/** Longest wait for a quota to reset before asking again (quotas are daily; a reload asks at once). */
+const MAX_LIMIT_WAIT_MS = 24 * 3600_000;
 const ADSBX_MONTHLY_LIMIT = 10_000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-function retryAfterMs(res: Response): number | undefined {
-  const v = res.headers.get('Retry-After');
-  if (!v) return undefined;
-  const s = Number(v);
-  if (Number.isFinite(s)) return Math.min(3600, Math.max(5, s)) * 1000;
-  const d = Date.parse(v);
-  return Number.isFinite(d) ? Math.max(5000, d - Date.now()) : undefined;
+/**
+ * How long until a rate limit lifts: Retry-After (seconds or a date), else
+ * X-RateLimit-Reset (seconds from now, or epoch seconds).
+ */
+export function rateLimitWaitMs(headers: Headers, now: number = Date.now()): number | undefined {
+  const ra = headers.get('Retry-After');
+  if (ra) {
+    const s = Number(ra);
+    if (Number.isFinite(s)) return Math.max(0, s * 1000);
+    const d = Date.parse(ra);
+    if (Number.isFinite(d)) return Math.max(0, d - now);
+  }
+  const reset = Number(headers.get('X-RateLimit-Reset') ?? NaN);
+  if (Number.isFinite(reset) && reset > 0) return reset > 1e9 ? Math.max(0, reset * 1000 - now) : reset * 1000;
+  return undefined;
+}
+
+/** What went wrong with a non-OK answer, and how long to leave the provider alone (undefined = back off). */
+export function classifyFailure(
+  id: LiveProviderId,
+  status: number,
+  headers: Headers,
+  now: number = Date.now(),
+): { problem: ProviderProblem; waitMs?: number } {
+  const relayError = headers.get('X-Relay-Error');
+  const html = (headers.get('Content-Type') ?? '').includes('text/html');
+  if (relayError === 'blocked' || (status === 403 && html)) return { problem: 'blocked', waitMs: BLOCKED_COOLDOWN_MS };
+  if (relayError === 'timeout') return { problem: 'timeout' };
+  if (relayError === 'unreachable') return { problem: 'network' };
+  if (status === 429) {
+    const quota = headers.get('X-RateLimit-Remaining')?.trim() === '0';
+    const wait = rateLimitWaitMs(headers, now) ?? (quota ? 3600_000 : 120_000);
+    return { problem: quota ? 'quota' : 'rate', waitMs: Math.min(MAX_LIMIT_WAIT_MS, Math.max(30_000, wait)) };
+  }
+  if (id === 'adsbx' && (status === 401 || status === 403)) return { problem: 'auth', waitMs: BLOCKED_COOLDOWN_MS };
+  return { problem: 'http' };
 }
 
 /** ADS-B Exchange requests left this month, as counted on this device. */
@@ -101,7 +168,8 @@ export class Feed {
   private lastRequestAt: Partial<Record<LiveProviderId, number>> = {};
   private cooldownUntil: Partial<Record<LiveProviderId, number>> = {};
   private failures: Partial<Record<LiveProviderId, number>> = {};
-  private status: FeedStatus = { state: 'idle' };
+  private health: Partial<Record<LiveProviderId, ProviderHealth>> = {};
+  private status: FeedStatus = { state: 'idle', health: {} };
   /** Query of the last successful update. */
   lastQuery: FeedQuery | null = null;
 
@@ -127,10 +195,16 @@ export class Feed {
     this.schedule(delayMs);
   }
 
-  /** Forget failures (e.g. after the relay URL or key changed). */
-  resetProviders(): void {
+  /**
+   * Forget failures (e.g. after the relay URL or key changed). With `fresh` the
+   * last update is forgotten too (sample data switched on or off).
+   */
+  resetProviders(fresh = false): void {
     this.cooldownUntil = {};
     this.failures = {};
+    this.health = {};
+    const base: Omit<FeedStatus, 'health'> = fresh ? { state: 'loading' } : this.status;
+    this.setStatus({ ...base, state: base.state === 'error' ? 'loading' : base.state, error: undefined, rateLimited: undefined });
   }
 
   getStatus(): FeedStatus {
@@ -158,15 +232,25 @@ export class Feed {
     this.timer = setTimeout(() => void this.poll(), ms);
   }
 
-  private setStatus(s: FeedStatus): void {
-    this.status = s;
-    this.o.onStatus(s);
+  private setStatus(s: Omit<FeedStatus, 'health'>): void {
+    this.status = { ...s, health: { ...this.health } };
+    this.o.onStatus(this.status);
   }
 
-  private penalize(id: LiveProviderId, ms?: number): void {
+  /** Record a failure and leave the provider alone for a while (exponential back-off by default). */
+  private fail(id: LiveProviderId, problem: ProviderProblem, httpStatus?: number, waitMs?: number): void {
     const n = (this.failures[id] ?? 0) + 1;
     this.failures[id] = n;
-    this.cooldownUntil[id] = Date.now() + (ms ?? Math.min(300_000, 15_000 * 2 ** (n - 1)));
+    const now = Date.now();
+    const until = now + (waitMs ?? Math.min(300_000, 15_000 * 2 ** (n - 1)));
+    this.cooldownUntil[id] = until;
+    this.health[id] = { ok: false, lastTry: now, lastOk: this.health[id]?.lastOk, problem, httpStatus, retryAt: until };
+  }
+
+  private succeed(id: LiveProviderId, at: number): void {
+    this.failures[id] = 0;
+    this.cooldownUntil[id] = 0;
+    this.health[id] = { ok: true, lastTry: at, lastOk: at };
   }
 
   private async poll(): Promise<void> {
@@ -205,7 +289,7 @@ export class Feed {
       this.schedule(Math.max(1000, next - now));
       return;
     }
-    if (!this.status.lastOk) this.setStatus({ ...this.status, state: 'loading' });
+    if (!this.status.lastOk && this.status.state !== 'error') this.setStatus({ ...this.status, state: 'loading' });
 
     let rateLimited: LiveProviderId | undefined;
     for (const id of ready) {
@@ -224,21 +308,24 @@ export class Feed {
       try {
         const res = await fetch(spec.url, { ...spec.init, signal: controller.signal, cache: 'no-store' });
         if (gen !== this.gen) return;
-        if (res.status === 429) {
-          rateLimited = id;
-          this.penalize(id, retryAfterMs(res) ?? 120_000);
-          continue;
-        }
         if (!res.ok) {
-          this.penalize(id);
+          const f = classifyFailure(id, res.status, res.headers);
+          if (res.status === 429) rateLimited = id;
+          this.fail(id, f.problem, res.status, f.waitMs);
           continue;
         }
-        const json: unknown = await res.json();
+        let json: unknown;
+        try {
+          json = await res.json();
+        } catch {
+          if (gen !== this.gen) return;
+          this.fail(id, 'data', res.status);
+          continue;
+        }
         if (gen !== this.gen) return;
         const receivedAt = Date.now();
         this.o.tracks.ingest(parseFeed(json, receivedAt), receivedAt);
-        this.failures[id] = 0;
-        this.cooldownUntil[id] = 0;
+        this.succeed(id, receivedAt);
         this.lastQuery = q;
 
         let quota: FeedStatus['quota'];
@@ -254,7 +341,8 @@ export class Feed {
         return;
       } catch {
         if (gen !== this.gen) return;
-        this.penalize(id);
+        // Our own timeout aborts the request; anything else is a connection failure.
+        this.fail(id, controller.signal.aborted ? 'timeout' : 'network');
       } finally {
         clearTimeout(timeout);
       }

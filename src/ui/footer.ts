@@ -14,26 +14,28 @@ function link(label: string, href: string): HTMLAnchorElement {
 export class Footer {
   readonly root: HTMLElement;
   private readonly data: HTMLElement;
+  private readonly sep: HTMLElement;
   private readonly map: HTMLElement;
   private key = '';
 
   constructor() {
     this.data = el('span', { class: 'f-data' });
     this.map = el('span', { class: 'f-map' });
+    this.sep = el('span', { class: 'f-sep', text: '·', attrs: { 'aria-hidden': 'true' } });
     // With the map on, its credits take a second line.
     this.root = el(
       'footer',
       { class: 'footer' },
       this.data,
-      el('span', { class: 'f-sep', text: '·', attrs: { 'aria-hidden': 'true' } }),
+      this.sep,
       el('span', { class: 'f-note', i18n: 'footer.notice' }),
       this.map,
     );
   }
 
   /**
-   * provider: the source of the data on screen (undefined before the first update);
-   * map: whether the background map is shown.
+   * provider: the source of the data on screen (undefined while there is none:
+   * then no data credit is shown); map: whether the background map is shown.
    */
   set(provider: LiveProviderId | undefined, demo: boolean, map: boolean): void {
     const key = `${demo}|${provider}|${map}|${getLang()}`;
@@ -41,12 +43,16 @@ export class Footer {
     this.key = key;
     if (demo) {
       this.data.replaceChildren(el('span', { class: 'f-sample', text: t('footer.sample') }));
-    } else {
-      const p = PROVIDERS[provider ?? 'adsbfi'];
+    } else if (provider) {
+      const p = PROVIDERS[provider];
       const parts: Array<Node | string> = [`${t('footer.data')}: `, link(p.label, p.homepage)];
       if (p.id === 'adsblol') parts.push(' (ODbL)');
       this.data.replaceChildren(...parts);
+    } else {
+      this.data.replaceChildren();
     }
+    this.data.hidden = !demo && !provider;
+    this.sep.hidden = this.data.hidden;
     this.root.classList.toggle('has-map', map);
     if (map) {
       const parts: Array<Node | string> = [`${t('footer.map')}: `];

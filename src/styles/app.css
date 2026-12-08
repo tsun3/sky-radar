@@ -138,6 +138,7 @@ p {
   text-overflow: ellipsis;
 }
 .tb-live {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -153,6 +154,14 @@ p {
   white-space: nowrap;
   color: var(--cyan);
   background: rgba(0, 0, 0, 0.25);
+}
+.tb-live::after {
+  content: '';
+  position: absolute;
+  inset: -9px -4px;
+}
+.tb-live:active {
+  background: rgba(54, 226, 255, 0.14);
 }
 .tb-live i {
   width: 7px;
@@ -794,6 +803,108 @@ p {
   font-size: 12px;
   color: var(--muted);
 }
+.card-empty .e2:empty {
+  display: none;
+}
+.card.is-problem {
+  border-color: rgba(255, 51, 71, 0.38);
+}
+.card.is-problem::before {
+  display: none;
+}
+.card.is-problem .card-main,
+.card.is-problem .card-meta,
+.card.is-problem .card-grid {
+  visibility: hidden;
+}
+.card-problem {
+  position: absolute;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px 8px 14px;
+  overflow-y: auto;
+}
+/* Centred while it fits; scrolls from the top when it does not. */
+.card-problem > :first-child {
+  margin-top: auto;
+}
+.card-problem > :last-child {
+  margin-bottom: auto;
+}
+.card.is-problem .card-problem {
+  display: flex;
+}
+.card-problem .p-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+}
+.card-problem .p1 {
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffd2d8;
+}
+.card-problem .p2 {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.p-list,
+.src-lines {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.p-list li,
+.src-lines li {
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.p-list b,
+.src-lines b {
+  position: relative;
+  padding-left: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text);
+}
+.p-list b::before,
+.src-lines b::before {
+  content: '';
+  position: absolute;
+  top: 0.5em;
+  left: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.p-list .p-bad b::before,
+.src-lines .s-bad b::before {
+  background: var(--emg);
+  box-shadow: 0 0 6px var(--emg);
+}
+.p-list .p-ok b::before,
+.src-lines .s-ok b::before {
+  background: var(--live);
+  box-shadow: 0 0 6px var(--live);
+}
+.card-problem .p-act {
+  display: flex;
+  gap: 8px;
+}
+.card-problem .p-act .btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
 
 /* ----------------------------------------------------------------- footer */
 .footer {
@@ -1002,6 +1113,32 @@ input.bad {
   flex-direction: column;
   gap: 6px;
   margin-top: 14px;
+}
+.sec .sub.first {
+  margin: 0 0 14px;
+}
+.src-status {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(4, 10, 14, 0.6);
+}
+.src-status .src-lines li {
+  grid-template-columns: 84px 1fr;
+  font-size: 13px;
+}
+.p-list.long li {
+  grid-template-columns: 112px 1fr;
+}
+.src-status .src-lines.long li {
+  grid-template-columns: 120px 1fr;
+}
+.src-status .hint:first-child,
+.src-status .status:first-child {
+  margin-top: 0;
+}
+.hint.warn {
+  color: var(--warn);
 }
 .row {
   display: flex;
