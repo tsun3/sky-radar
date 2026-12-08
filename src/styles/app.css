@@ -122,14 +122,23 @@ p {
   min-width: 0;
 }
 .tb-title {
-  font-size: 16px;
+  overflow: hidden;
+  font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.1em;
   line-height: 1.15;
   white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tb-sub {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin-top: 3px;
 }
 .tb-coord {
-  margin-top: 1px;
+  min-width: 0;
   font-size: 10.5px;
   letter-spacing: 0.04em;
   color: var(--muted);
@@ -142,30 +151,30 @@ p {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 26px;
-  margin-right: 4px;
-  padding: 0 10px;
+  gap: 5px;
+  height: 18px;
+  padding: 0 7px;
   border: 1px solid currentColor;
-  border-radius: 13px;
-  font-size: 11px;
+  border-radius: 9px;
+  font-size: 9.5px;
   font-weight: 700;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.12em;
   white-space: nowrap;
   color: var(--cyan);
   background: rgba(0, 0, 0, 0.25);
 }
+/* 44 px tap target around the small pill. */
 .tb-live::after {
   content: '';
   position: absolute;
-  inset: -9px -4px;
+  inset: -13px -6px;
 }
 .tb-live:active {
   background: rgba(54, 226, 255, 0.14);
 }
 .tb-live i {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: currentColor;
   box-shadow: 0 0 8px currentColor;
@@ -190,6 +199,41 @@ p {
 }
 .tb-live[data-state='loading'] i {
   animation: blink 1s steps(2, start) infinite;
+}
+/* レーダー｜マップ */
+.tb-mode {
+  flex: none;
+  display: flex;
+  margin-right: 2px;
+  padding: 3px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: rgba(4, 10, 14, 0.6);
+}
+.tb-mode button {
+  position: relative;
+  min-width: 50px;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--text-2);
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.tb-mode button::after {
+  content: '';
+  position: absolute;
+  inset: -9px 0;
+}
+.tb-mode button.on {
+  color: #06222b;
+  background: var(--cyan);
+  box-shadow: 0 0 12px rgba(54, 226, 255, 0.35);
 }
 .tb-btn {
   position: relative;
@@ -289,6 +333,8 @@ p {
   position: relative;
   flex: 1 1 auto;
   min-height: 200px;
+  /* The detail sheet slides out below the edge. */
+  overflow: hidden;
 }
 .stage {
   position: absolute;
@@ -491,7 +537,7 @@ p {
 }
 .toast {
   position: absolute;
-  bottom: 60px;
+  bottom: calc(60px + var(--sheet-h, 0px));
   left: 50%;
   z-index: 5;
   max-width: 88%;
@@ -946,6 +992,614 @@ p {
 }
 .f-sample {
   color: var(--heli);
+}
+
+/* --------------------------------------------------------------- map mode */
+/* The radar's layers make way for the map; the map takes the gestures. */
+#app[data-mode='map'] .stage > canvas,
+#app[data-mode='map'] .sweep,
+#app[data-mode='map'] .vignette,
+#app[data-mode='map'] .stage-overlay {
+  display: none;
+}
+/* No target card in map mode (the detail sheet replaces it), except to explain a data problem. */
+#app[data-mode='map'] .card:not(.is-problem) {
+  display: none;
+}
+#app[data-mode='map'] .bgmap {
+  pointer-events: auto;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+/* Radar with the background map off: the map is kept (switching stays instant) but hidden. */
+.bgmap.off {
+  visibility: hidden;
+}
+.bgmap > .map-overlay {
+  pointer-events: none;
+}
+.map-ui {
+  display: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+#app[data-mode='map'] .map-ui {
+  display: block;
+}
+.map-ui button {
+  pointer-events: auto;
+}
+.corner.tr.mtr {
+  top: 6px;
+  flex-direction: column;
+  gap: 6px;
+}
+.corner.tl.mtl {
+  top: 8px;
+}
+.map-ui .corner.bl,
+.map-ui .corner.br {
+  bottom: calc(var(--sheet-h, 0px) + 4px);
+  transition: bottom 0.25s ease;
+}
+.map-ui .corner.br {
+  bottom: calc(var(--sheet-h, 0px) + 6px);
+}
+.scale {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 15px;
+}
+.scale i {
+  display: block;
+  height: 7px;
+  border: 1.5px solid var(--text);
+  border-top: 0;
+  filter: drop-shadow(0 1px 1px #000);
+}
+.scale span {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text);
+}
+.mtl .k2 {
+  margin-top: 3px;
+}
+.mtl .k2 b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cyan);
+}
+.ib.color .swatch {
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid rgba(232, 251, 255, 0.8);
+  border-radius: 50%;
+}
+.ib.color[data-mode='alt'] .swatch {
+  background: conic-gradient(from 210deg, #f2701c, #f3cd21, #3dd36c, #33d4e4, #4f7dff, #b35dff, #f2701c);
+}
+.ib.color[data-mode='type'] .swatch {
+  background: conic-gradient(var(--cyan) 0 50%, var(--heli) 0 75%, var(--mil) 0);
+}
+.ib.north svg {
+  display: block;
+}
+.map-note {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  max-width: calc(100% - 140px);
+  padding: 5px 10px;
+  overflow: hidden;
+  transform: translateX(-50%);
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+  background: rgba(8, 18, 25, 0.86);
+}
+.map-note.limit {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  color: var(--warn);
+}
+.map-note.loading {
+  top: 42%;
+  max-width: 90%;
+}
+
+/* Altitude range on the left edge: colour legend, ticks of the aircraft in view, two thumbs. */
+.alt-slider {
+  position: absolute;
+  top: 74px;
+  bottom: calc(var(--sheet-h, 0px) + 74px);
+  left: 2px;
+  width: 64px;
+  pointer-events: auto;
+  touch-action: none;
+  transition: bottom 0.25s ease;
+}
+.as-rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 44px;
+}
+.as-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 18px;
+  width: 8px;
+  border-radius: 4px;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.55),
+    0 1px 4px rgba(0, 0, 0, 0.6);
+}
+.as-dim {
+  position: absolute;
+  left: 17px;
+  width: 10px;
+  background: rgba(6, 9, 13, 0.78);
+}
+.as-dim.top {
+  top: -1px;
+  border-radius: 5px 5px 0 0;
+}
+.as-dim.bottom {
+  bottom: -1px;
+  border-radius: 0 0 5px 5px;
+}
+.as-ticks {
+  position: absolute;
+  top: 0;
+  left: 4px;
+  width: 13px;
+  height: 100%;
+}
+.as-thumb {
+  position: absolute;
+  left: 22px;
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, 50%);
+  border: 2px solid #06222b;
+  border-radius: 50%;
+  background: #e8fbff;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.7);
+  cursor: grab;
+  touch-action: none;
+}
+/* 44 px touch target around the thumb. */
+.as-thumb::before {
+  content: '';
+  position: absolute;
+  inset: -11px;
+}
+.as-thumb.max::after,
+.as-thumb.min::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  width: 0;
+  height: 0;
+  transform: translateX(-50%);
+  border: 4px solid transparent;
+}
+.as-thumb.max::after {
+  top: 2px;
+  border-bottom: 5px solid #06222b;
+  border-top-width: 0;
+}
+.as-thumb.min::after {
+  bottom: 2px;
+  border-top: 5px solid #06222b;
+  border-bottom-width: 0;
+}
+.as-thumb.active {
+  background: var(--cyan);
+  cursor: grabbing;
+}
+.as-val {
+  position: absolute;
+  top: 50%;
+  left: 26px;
+  display: none;
+  padding: 2px 6px;
+  transform: translateY(-50%);
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text);
+  background: rgba(8, 18, 25, 0.92);
+  pointer-events: none;
+}
+.alt-slider.narrowed .as-val,
+.alt-slider.dragging .as-val,
+.as-thumb:focus-visible .as-val {
+  display: block;
+}
+.as-labels {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 31px;
+  pointer-events: none;
+}
+.as-labels span {
+  position: absolute;
+  left: 0;
+  transform: translateY(50%);
+  font-size: 9px;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--text-2);
+  text-shadow:
+    0 0 2px #000,
+    0 1px 2px #000;
+}
+/* Not enough room between the corners and the detail sheet. */
+.alt-slider.cramped {
+  display: none;
+}
+.alt-slider.narrowed .as-labels,
+.alt-slider.dragging .as-labels {
+  opacity: 0.35;
+}
+
+/* ------------------------------------------------------------ detail sheet */
+.dsheet {
+  --c: var(--cyan);
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  width: min(560px, 100%);
+  margin: 0 auto;
+  padding: 0 12px 10px 15px;
+  border: 1px solid var(--line-2);
+  border-bottom: 0;
+  border-radius: 18px 18px 0 0;
+  background: linear-gradient(180deg, #0e1f28, #08121a 70%);
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.5);
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.dsheet.dragging {
+  transition: none;
+}
+.dsheet.entering {
+  transform: translateY(100%) !important;
+  transition: none;
+}
+.dsheet::before {
+  content: '';
+  position: absolute;
+  top: 34px;
+  left: 0;
+  width: 3px;
+  height: 40px;
+  border-radius: 0 3px 3px 0;
+  background: var(--c);
+  box-shadow: 0 0 10px var(--c);
+}
+.dsheet[data-role='heli'] {
+  --c: var(--heli);
+}
+.dsheet[data-role='mil'] {
+  --c: var(--mil);
+}
+.dsheet[data-role='ground'] {
+  --c: var(--ground);
+}
+.dsheet[data-role='emg'] {
+  --c: var(--emg);
+  border-color: rgba(255, 51, 71, 0.6);
+}
+.ds-grab {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 26px;
+  touch-action: none;
+}
+/* Tap target reaches a little above the sheet. */
+.ds-grab::after {
+  content: '';
+  position: absolute;
+  inset: -14px 0 -4px;
+}
+.ds-grab i {
+  width: 38px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(166, 198, 209, 0.45);
+}
+.ds-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  touch-action: none;
+}
+.ds-id {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ds-call {
+  overflow: hidden;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #fff;
+}
+.ds-type {
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+}
+.ds-follow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+}
+.ds-follow.on {
+  border-color: var(--cyan);
+  color: #06222b;
+  background: var(--cyan);
+  box-shadow: 0 0 14px rgba(54, 226, 255, 0.4);
+}
+.ds-badges {
+  display: flex;
+  gap: 4px;
+  height: 18px;
+  margin-top: 6px;
+  overflow: hidden;
+}
+.ds-keys {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 8px;
+}
+.ds-k {
+  min-width: 0;
+  padding: 6px 6px 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(4, 10, 14, 0.4);
+}
+.ds-k .lab {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+.ds-k .val {
+  margin-top: 1px;
+  overflow: hidden;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+.ds-k .sub {
+  min-height: 13px;
+  overflow: hidden;
+  font-size: 10px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+}
+.ds-more {
+  margin-top: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.ds-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 14px;
+  margin: 0;
+}
+.ds-f {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(54, 226, 255, 0.07);
+}
+.ds-f dt {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+.ds-f dd {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: right;
+  color: var(--text);
+}
+.ds-f.f-type {
+  grid-column: 1 / -1;
+}
+
+/* ------------------------------------------------------------------ search */
+.search-panel {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  left: 8px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  max-width: 520px;
+  max-height: calc(100% - 12px);
+  margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: rgba(8, 16, 22, 0.97);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+}
+.sp-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.sp-form {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--cyan-d);
+}
+.sp-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  font-family: var(--font);
+  font-size: 16px; /* 16 px keeps iOS from zooming on focus */
+  letter-spacing: 0.04em;
+  color: var(--text);
+  background: transparent;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* Only one × in the bar: it closes the panel. */
+.sp-input::-webkit-search-cancel-button,
+.sp-input::-webkit-search-decoration {
+  display: none;
+  -webkit-appearance: none;
+}
+.sp-input::placeholder {
+  letter-spacing: 0;
+  color: var(--muted);
+}
+.sp-input:focus {
+  box-shadow: none;
+}
+.sp-close {
+  border-color: transparent;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.sp-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 14px;
+}
+.sp-status {
+  flex: 1 1 auto;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.sp-list {
+  flex: 1 1 auto;
+  padding: 0 6px 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.sp-list:empty {
+  display: none;
+}
+.sp-list h3 {
+  padding: 8px 8px 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--cyan-d);
+}
+.sp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'call alt'
+    'sub dist';
+  column-gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  text-align: left;
+}
+.sp-row:active {
+  background: rgba(54, 226, 255, 0.1);
+}
+.sp-call {
+  grid-area: call;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #fff;
+}
+.sp-sub {
+  grid-area: sub;
+  overflow: hidden;
+  font-size: 11.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+}
+.sp-alt {
+  grid-area: alt;
+  font-size: 12.5px;
+  text-align: right;
+  color: var(--text);
+}
+.sp-dist {
+  grid-area: dist;
+  font-size: 11.5px;
+  text-align: right;
+  color: var(--muted);
+}
+.sp-empty {
+  padding: 10px 8px;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 /* ------------------------------------------------------- settings sheet */

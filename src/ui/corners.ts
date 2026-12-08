@@ -10,7 +10,7 @@ export interface CornerHandlers {
 /**
  * Instruments in the four corners of the radar stage:
  * TL range and ring spacing, TR zoom and compass buttons,
- * BL map switch and location/GPS accuracy, BR data source and last update.
+ * BL background map on/off and location/GPS accuracy, BR data source and last update.
  */
 export class Corners {
   private readonly rng: HTMLElement;
@@ -21,6 +21,7 @@ export class Corners {
   private readonly src: HTMLElement;
   private readonly upd: HTMLElement;
   private readonly compassBtn: HTMLButtonElement;
+  private readonly mapBtn: HTMLButtonElement;
 
   constructor(overlay: HTMLElement, h: CornerHandlers) {
     this.rng = el('span', { class: 'big' });
@@ -45,11 +46,15 @@ export class Corners {
     this.compassBtn.addEventListener('click', h.onCompass);
     const tr = el('div', { class: 'corner tr' }, zin, zout, this.compassBtn);
 
-    const map = el('button', { class: 'ib map', i18nAria: 'mode.map', attrs: { type: 'button' } }, icon(ICONS.map, 20));
-    map.addEventListener('click', h.onMap);
+    this.mapBtn = el(
+      'button',
+      { class: 'ib map', i18nAria: 'btn.bgMap', attrs: { type: 'button', 'aria-pressed': 'false' } },
+      icon(ICONS.map, 20),
+    );
+    this.mapBtn.addEventListener('click', h.onMap);
     this.loc = el('div', { class: 'k' });
     this.acc = el('div', { class: 'v2' });
-    const bl = el('div', { class: 'corner bl' }, map, el('div', { class: 'txt' }, this.loc, this.acc));
+    const bl = el('div', { class: 'corner bl' }, this.mapBtn, el('div', { class: 'txt' }, this.loc, this.acc));
 
     this.src = el('div', { class: 'v2' });
     this.upd = el('div', { class: 'k2' });
@@ -74,6 +79,12 @@ export class Corners {
     setText(this.src, name);
     setTabular(this.upd, updated);
     if (this.src.dataset.state !== state) this.src.dataset.state = state;
+  }
+
+  /** Background map shown (button lit). */
+  setMap(on: boolean): void {
+    this.mapBtn.classList.toggle('on', on);
+    this.mapBtn.setAttribute('aria-pressed', String(on));
   }
 
   setCompass(on: boolean): void {

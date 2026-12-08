@@ -4,7 +4,9 @@ import { zoomForScale } from '../geo/mercator';
 import type { Projection, ScreenPoint } from '../geo/projection';
 import type { Lang } from '../i18n';
 import { loadMapLibre } from './loader';
-import { radarStyle } from './style';
+import { labelFields, radarStyle, themeEntries, type MapTheme } from './style';
+
+export type MapMode = 'radar' | 'map';
 
 /** What the radar shows; the map is kept in step with it every frame. */
 export interface MapView {
@@ -63,10 +65,22 @@ class MapProjection implements Projection {
   }
 }
 
+/** Turn the map's gestures on (map mode) or off (radar: the radar handles its own). */
+function setGestures(map: MapLibreMap, on: boolean): void {
+  for (const h of [map.dragPan, map.dragRotate, map.scrollZoom, map.doubleClickZoom, map.touchZoomRotate, map.keyboard]) {
+    if (on) h.enable();
+    else h.disable();
+  }
+  map.boxZoom.disable();
+  map.touchPitch.disable();
+  map.getCanvas().tabIndex = on ? 0 : -1;
+}
+
 /**
- * Non-interactive MapLibre map under the radar scope. The radar stays in
- * charge: every frame it hands over its view (observer, range, rotation) and
- * the map follows, rendering synchronously so map and overlay never drift.
+ * The one MapLibre map of the app, shared by both modes. Under the radar it is
+ * passive: every frame the radar hands over its view (observer, range,
+ * rotation) and the map follows, rendering synchronously so map and overlay
+ * never drift. In map mode it takes gestures and the camera is the user's.
  */
 export class BackgroundMap {
   private map: MapLibreMap | null = null;
@@ -76,11 +90,13 @@ export class BackgroundMap {
   private destroyed = false;
   private camKey = '';
   private size = '';
+  private theme: MapTheme | null = null;
 
   constructor(
     private readonly host: HTMLElement,
     private lang: Lang,
     private view: MapView,
+    private mode: MapMode,
     private readonly ev: BackgroundMapEvents,
   ) {
     void this.init();
@@ -88,6 +104,16 @@ export class BackgroundMap {
 
   get isReady(): boolean {
     return this.ready;
+  }
+
+  /** The MapLibre map once it has rendered (null before). */
+  get instance(): MapLibreMap | null {
+    return this.ready ? this.map : null;
+  }
+
+  /** Element holding the map, for overlays drawn on top of it. */
+  get element(): HTMLElement {
+    return this.host;
   }
 
   /** Projection backed by map.project; null until the map has rendered. */
@@ -118,7 +144,11 @@ export class BackgroundMap {
         center: [v.lon, v.lat],
         zoom: zoomOf(v),
         bearing: v.rotationDeg,
-        interactive: false,
+        // Gestures are switched per mode (setGestures); "interactive" only decides whether they exist.
+        interactive: true,
+        pitchWithRotate: false,
+        touchPitch: false,
+        boxZoom: false,
         attributionControl: false,
         fadeDuration: 0,
         renderWorldCopies: false,
@@ -138,11 +168,14 @@ export class BackgroundMap {
     this.map = map;
     this.proj = new MapProjection(map);
     this.size = `${v.w}x${v.h}`;
+    setGestures(map, false);
     map.once('load', () => {
       if (this.destroyed) return;
       this.ready = true;
       this.host.classList.add('ready');
-      this.sync(this.view, true);
+      // The language may have changed while the style was loading.
+      this.applyLang();
+      this.applyMode();
       this.ev.onReady();
     });
     // Before the first rendering an error means the map cannot be shown;
@@ -152,9 +185,42 @@ export class BackgroundMap {
     });
   }
 
+  /**
+   * Radar: the map follows the radar's view. Map: gestures on, brighter colours,
+   * and the camera is left to the user (and to MapMode).
+   */
+  setMode(mode: MapMode, radarView: MapView): void {
+    this.view = radarView;
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.applyMode();
+  }
+
+  private applyMode(): void {
+    const map = this.map;
+    if (!map || !this.ready) return;
+    const on = this.mode === 'map';
+    setGestures(map, on);
+    this.setTheme(on ? 'map' : 'radar');
+    if (!on) this.sync(this.view, true);
+  }
+
+  private setTheme(theme: MapTheme): void {
+    const map = this.map;
+    if (!map || theme === this.theme) return;
+    this.theme = theme;
+    for (const [layer, kind, prop, value] of themeEntries(theme)) {
+      if (!map.getLayer(layer)) continue;
+      if (kind === 'paint') map.setPaintProperty(layer, prop as Parameters<MapLibreMap['setPaintProperty']>[1], value);
+      else map.setLayoutProperty(layer, prop as Parameters<MapLibreMap['setLayoutProperty']>[1], value);
+    }
+    if (map.getLayer('airport')) map.setLayerZoomRange('airport', theme === 'map' ? 6.5 : 8, 24);
+  }
+
   /** Follow the radar: centre, scale and rotation. Call before drawing the overlay. */
   sync(v: MapView, force = false): void {
     this.view = v;
+    if (this.mode !== 'radar') return;
     const map = this.map;
     const proj = this.proj;
     if (!map || !proj) return;
@@ -185,11 +251,24 @@ export class BackgroundMap {
     if (this.ready) map.redraw();
   }
 
-  /** Switch map labels between name:ja and name:en. */
+  /** Switch map labels between name:ja and name:en (in place: the aircraft layers stay). */
   setLang(lang: Lang): void {
     if (lang === this.lang) return;
     this.lang = lang;
-    this.map?.setStyle(radarStyle(lang));
+    this.applyLang();
+  }
+
+  private applyLang(): void {
+    const map = this.map;
+    if (!map || !this.ready) return;
+    for (const [layer, field] of labelFields(this.lang)) {
+      if (map.getLayer(layer)) map.setLayoutProperty(layer, 'text-field', field);
+    }
+  }
+
+  /** Hide the map (radar with the background map off) without losing it. */
+  setShown(on: boolean): void {
+    this.host.classList.toggle('off', !on);
   }
 
   destroy(): void {

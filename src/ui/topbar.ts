@@ -1,4 +1,5 @@
 import { t, type MsgKey } from '../i18n';
+import type { AppMode } from '../state/settings';
 import { el, icon, ICONS, setText } from './dom';
 
 export type LiveState = 'live' | 'sample' | 'stale' | 'error' | 'paused' | 'loading';
@@ -17,20 +18,37 @@ export interface TopBarHandlers {
   onSettings(): void;
   /** Tap on the live indicator: show the state of the data sources. */
   onSource(): void;
+  onMode(mode: AppMode): void;
 }
 
-/** Title, observer coordinates, live indicator, JA/EN switch and settings. */
+/**
+ * Title with the live indicator and observer coordinates under it, the
+ * レーダー｜マップ switch, JA/EN and settings.
+ */
 export class TopBar {
   readonly root: HTMLElement;
   private readonly coord: HTMLElement;
   private readonly live: HTMLElement;
   private readonly liveText: HTMLElement;
+  private readonly modeBtns = new Map<AppMode, HTMLButtonElement>();
 
   constructor(h: TopBarHandlers) {
-    this.coord = el('div', { class: 'tb-coord' });
+    this.coord = el('span', { class: 'tb-coord' });
     this.liveText = el('span');
     this.live = el('button', { class: 'tb-live', attrs: { type: 'button' } }, el('i', { attrs: { 'aria-hidden': 'true' } }), this.liveText);
     this.live.addEventListener('click', h.onSource);
+
+    const modes = el('div', { class: 'tb-mode', i18nAria: 'mode.switch', attrs: { role: 'group' } });
+    modes.removeAttribute('title');
+    for (const [mode, key] of [
+      ['radar', 'mode.radar'],
+      ['map', 'mode.map'],
+    ] as const) {
+      const b = el('button', { i18n: key, attrs: { type: 'button', 'aria-pressed': 'false', 'data-mode': mode } });
+      b.addEventListener('click', () => h.onMode(mode));
+      this.modeBtns.set(mode, b);
+      modes.append(b);
+    }
 
     const lang = el('button', {
       class: 'tb-btn tb-lang',
@@ -45,12 +63,24 @@ export class TopBar {
     this.root = el(
       'header',
       { class: 'topbar' },
-      el('div', { class: 'tb-left' }, el('h1', { class: 'tb-title', i18n: 'app.title' }), this.coord),
-      this.live,
+      el(
+        'div',
+        { class: 'tb-left' },
+        el('h1', { class: 'tb-title', i18n: 'app.title' }),
+        el('div', { class: 'tb-sub' }, this.live, this.coord),
+      ),
+      modes,
       lang,
       gear,
     );
     this.setLive('loading');
+  }
+
+  setMode(mode: AppMode): void {
+    for (const [m, b] of this.modeBtns) {
+      b.classList.toggle('on', m === mode);
+      b.setAttribute('aria-pressed', String(m === mode));
+    }
   }
 
   setCoord(text: string): void {

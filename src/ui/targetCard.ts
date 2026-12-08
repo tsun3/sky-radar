@@ -84,7 +84,7 @@ const SPARK_H = 40;
 const SPARK_MS = 120_000;
 
 /** "BOEING 787-9 Dreamliner" → "Boeing 787-9 Dreamliner". */
-function prettyDesc(desc: string | undefined): string | undefined {
+export function prettyDesc(desc: string | undefined): string | undefined {
   if (!desc) return undefined;
   return desc
     .split(' ')
@@ -92,7 +92,7 @@ function prettyDesc(desc: string | undefined): string | undefined {
     .join(' ');
 }
 
-function emergencyText(a: Aircraft): string {
+export function emergencyText(a: Aircraft): string {
   const k = (a.squawk && EMG_KEYS[a.squawk]) || (a.emergency && EMG_KEYS[a.emergency]);
   return t(k || 'badge.emg');
 }

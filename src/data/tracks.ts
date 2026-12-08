@@ -49,7 +49,11 @@ export class TrackStore {
   version = 0;
   private activeList: Track[] = [];
 
-  ingest(snap: FeedSnapshot, now: number = Date.now()): void {
+  /**
+   * Add a snapshot. A `partial` one (a lookup of single aircraft) updates only
+   * the aircraft in it: the others are not taken as gone from the feed.
+   */
+  ingest(snap: FeedSnapshot, now: number = Date.now(), partial = false): void {
     const seen = new Set<string>();
     for (const ac of snap.aircraft) {
       if (isSurfaceObject(ac)) continue;
@@ -84,7 +88,7 @@ export class TrackStore {
 
     const cutoff = now - HISTORY_MS;
     for (const tr of this.tracks.values()) {
-      if (tr.active && !seen.has(tr.hex) && now - tr.lastIngest > INACTIVE_AFTER_MS) tr.active = false;
+      if (!partial && tr.active && !seen.has(tr.hex) && now - tr.lastIngest > INACTIVE_AFTER_MS) tr.active = false;
       let i = 0;
       while (i < tr.points.length && tr.points[i].t < cutoff) i++;
       if (i > 0) tr.points.splice(0, i);

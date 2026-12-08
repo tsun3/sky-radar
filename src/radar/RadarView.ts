@@ -8,16 +8,11 @@ import type { Aircraft } from '../types';
 import { Gestures } from './gestures';
 import { maxLabelsForRange, placeLabels, type LabelRequest, type Rect } from './labels';
 import { ringValues } from './scale';
+import { COLORS } from './palette';
 import type { SceneItem } from './scene';
 import { categoryScale, drawSymbol } from './symbols';
 
-export const COLORS: Record<ColorRole, string> = {
-  normal: '#36e2ff',
-  heli: '#ffb020',
-  mil: '#ff5c7a',
-  emg: '#ff3347',
-  ground: '#6aa7b8',
-};
+export { COLORS };
 
 const FONT = '"Chakra Petch", "Noto Sans JP", system-ui, sans-serif';
 /** Trail length shown on the scope. */

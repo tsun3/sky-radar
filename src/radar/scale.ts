@@ -70,3 +70,17 @@ export function snapRange(currentUnits: number, unit: 'km' | 'nm'): number {
   }
   return best;
 }
+
+/**
+ * Scale bar: the longest 1-2-5 distance (in metres, a round number of the
+ * display unit `unitM`) whose bar fits in `maxPx`, and the bar's length.
+ */
+export function scaleBar(pxPerM: number, unitM: number, maxPx = 84): { px: number; m: number } {
+  const maxUnits = maxPx / pxPerM / unitM;
+  const pow = 10 ** Math.floor(Math.log10(maxUnits));
+  const f = maxUnits / pow;
+  const n = f >= 5 ? 5 : f >= 2 ? 2 : 1;
+  // Rounded so that 0.1 × 3 style errors do not show up in the label.
+  const units = Number((n * pow).toPrecision(6));
+  return { px: units * unitM * pxPerM, m: units * unitM };
+}

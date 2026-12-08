@@ -9,8 +9,62 @@ const JET = new Path2D(
 /** Delta-wing silhouette for military aircraft. */
 const MIL = new Path2D('M0 -8.5 L2.1 -3 L7.4 4.4 L7.4 5.9 L1.6 3.9 L2.6 7.4 L0 6.4 L-2.6 7.4 L-1.6 3.9 L-7.4 5.9 L-7.4 4.4 L-2.1 -3 Z');
 
+/** Straight-wing silhouette with a propeller across the nose. */
+const PROP = new Path2D(
+  'M0 -7.2 L0.95 -6.4 L0.95 -3.3 L7.7 -3.0 L8.0 -1.4 L0.95 -0.9 L0.65 4.5 L3.5 5.0 L3.5 6.3 L0.55 6.1 L0 7.4 ' +
+    'L-0.55 6.1 L-3.5 6.3 L-3.5 5.0 L-0.65 4.5 L-0.95 -0.9 L-8.0 -1.4 L-7.7 -3.0 L-0.95 -3.3 L-0.95 -6.4 Z ' +
+    'M-2.8 -8.4 L2.8 -8.4 L2.8 -7.5 L-2.8 -7.5 Z',
+);
+
 /** Helicopter body + tail boom. */
 const HELI_BODY = new Path2D('M0 -5.2 C2.4 -5.2 2.9 -2.6 2.9 -0.8 C2.9 1.4 1.6 2.6 0.7 2.9 L0.5 8 L2.6 8 L2.6 9.2 L-2.6 9.2 L-2.6 8 L-0.5 8 L-0.7 2.9 C-1.6 2.6 -2.9 1.4 -2.9 -0.8 C-2.9 -2.6 -2.4 -5.2 0 -5.2 Z');
+
+/**
+ * Still silhouette of a shape at unit scale (nose up, ~16 units across), filled
+ * with the current fill style: for the map's icons and its selected aircraft.
+ */
+export function drawSilhouette(ctx: CanvasRenderingContext2D, shape: ShapeKind): void {
+  switch (shape) {
+    case 'unknown': {
+      // Hollow diamond: heading or type unknown.
+      ctx.beginPath();
+      ctx.moveTo(0, -6.2);
+      ctx.lineTo(6.2, 0);
+      ctx.lineTo(0, 6.2);
+      ctx.lineTo(-6.2, 0);
+      ctx.closePath();
+      ctx.moveTo(0, -3.4);
+      ctx.lineTo(-3.4, 0);
+      ctx.lineTo(0, 3.4);
+      ctx.lineTo(3.4, 0);
+      ctx.closePath();
+      ctx.fill('nonzero');
+      return;
+    }
+    case 'heli': {
+      ctx.fill(HELI_BODY);
+      // Two crossed blades.
+      ctx.save();
+      ctx.translate(0, -0.8);
+      for (const a of [Math.PI / 4, -Math.PI / 4]) {
+        ctx.save();
+        ctx.rotate(a);
+        ctx.fillRect(-7.6, -0.65, 15.2, 1.3);
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
+    case 'mil':
+      ctx.fill(MIL);
+      return;
+    case 'prop':
+      ctx.fill(PROP);
+      return;
+    case 'jet':
+      ctx.fill(JET);
+  }
+}
 
 export interface SymbolStyle {
   color: string;
@@ -74,7 +128,7 @@ export function drawSymbol(
     }
     ctx.stroke();
   } else {
-    ctx.fill(shape === 'mil' ? MIL : JET);
+    ctx.fill(shape === 'mil' ? MIL : shape === 'prop' ? PROP : JET);
   }
   ctx.restore();
 }

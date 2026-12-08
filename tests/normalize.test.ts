@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseFeed, sourceKind, toEpochMs } from '../src/data/normalize';
+import { callsign, parseFeed, sourceKind, toEpochMs } from '../src/data/normalize';
 import adsbfiV2 from './fixtures/adsbfi-v2.json';
 import adsbfiV3 from './fixtures/adsbfi-v3.json';
 import adsblolV2 from './fixtures/adsblol-v2.json';
@@ -87,5 +87,19 @@ describe('helpers', () => {
     expect(sourceKind('tisb_trackfile')).toBe('tisb');
     expect(sourceKind('mode_s')).toBe('modes');
     expect(sourceKind(undefined)).toBe('unknown');
+  });
+});
+
+describe('callsigns', () => {
+  it('drops the "@" padding some transponders send', () => {
+    expect(callsign('@@@@@@@@')).toBeUndefined();
+    expect(callsign('JAL5@@@@')).toBe('JAL5');
+    expect(callsign(' ANA97   ')).toBe('ANA97');
+    expect(callsign(42)).toBeUndefined();
+  });
+
+  it('a record with an empty callsign has none', () => {
+    const snap = parseFeed({ now: 1_700_000_000_000, ac: [{ hex: '86d6a4', flight: '@@@@@@@@', lat: 35.55, lon: 139.78, seen_pos: 1, seen: 1, alt_baro: 'ground' }] }, 1_700_000_000_000);
+    expect(snap.aircraft[0].flight).toBeUndefined();
   });
 });

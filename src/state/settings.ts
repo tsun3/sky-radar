@@ -1,6 +1,9 @@
 import { detectLang, type Lang } from '../i18n';
 import type { Units } from '../i18n/format';
+import type { ColorMode } from '../map/colors';
 import type { FilterId, LocationMode, SourceSetting } from '../types';
+
+export type AppMode = 'radar' | 'map';
 
 export interface Settings {
   lang: Lang;
@@ -21,6 +24,14 @@ export interface Settings {
   units: Units | null;
   /** Background map under the radar. */
   map: boolean;
+  /** Mode shown at start: the last one used. */
+  mode: AppMode;
+  /** Aircraft colours on the map: by altitude or by type. */
+  colorMode: ColorMode;
+  /** Altitude range shown on the map (ft). 0 = from the ground up (aircraft on the ground included). */
+  altMinFt: number;
+  /** Upper end (ft); null = no upper limit. */
+  altMaxFt: number | null;
 }
 
 const KEY = 'skyradar.settings.v1';
@@ -43,6 +54,10 @@ export function defaultSettings(): Settings {
     declination: true,
     units: null,
     map: true,
+    mode: 'radar',
+    colorMode: 'alt',
+    altMinFt: 0,
+    altMaxFt: null,
   };
 }
 
@@ -84,7 +99,19 @@ export function loadSettings(): Settings {
     declination: pick(raw.declination, (x) => typeof x === 'boolean', d.declination),
     units: parseUnits(raw.units),
     map: pick(raw.map, (x) => typeof x === 'boolean', d.map),
+    mode: pick(raw.mode, (x) => x === 'radar' || x === 'map', d.mode),
+    colorMode: pick(raw.colorMode, (x) => x === 'alt' || x === 'type', d.colorMode),
+    ...parseAltRange(raw.altMinFt, raw.altMaxFt),
   };
+}
+
+/** Highest altitude the range can be set to (ft). */
+export const ALT_RANGE_MAX_FT = 60_000;
+
+function parseAltRange(minV: unknown, maxV: unknown): { altMinFt: number; altMaxFt: number | null } {
+  const min = finite(minV) && (minV as number) > 0 && (minV as number) < ALT_RANGE_MAX_FT ? (minV as number) : 0;
+  const max = finite(maxV) && (maxV as number) > min && (maxV as number) <= ALT_RANGE_MAX_FT ? (maxV as number) : null;
+  return { altMinFt: min, altMaxFt: max };
 }
 
 function parseUnits(v: unknown): Units | null {

@@ -21,6 +21,37 @@ export const HELI_TYPES: ReadonlySet<string> = new Set([
   'OH1', 'MI2', 'MI8', 'MI24', 'MI26', 'MI28', 'KA26', 'KA27', 'KA32', 'KA50', 'KA52',
 ]);
 
+/**
+ * ICAO type designators of propeller aircraft (turboprops and pistons), in
+ * addition to emitter category A1 (light aircraft).
+ */
+export const PROP_TYPES: ReadonlySet<string> = new Set([
+  // Regional turboprops
+  'AT43', 'AT44', 'AT45', 'AT46', 'AT72', 'AT73', 'AT75', 'AT76', 'DH8A', 'DH8B', 'DH8C', 'DH8D',
+  'SF34', 'SB20', 'F27', 'F50', 'JS31', 'JS32', 'JS41', 'E110', 'E120', 'D228', 'D328', 'B190',
+  'SW3', 'SW4', 'SH33', 'SH36', 'SC7', 'L410', 'Y12', 'MA60', 'AN24', 'AN26', 'AN28', 'AN30',
+  'AN32', 'A140', 'I114', 'IL18', 'ATP', 'C212', 'CN35', 'C295', 'DHC6', 'DHC7', 'BN2P', 'TRIS',
+  // Military and large turboprops
+  'C130', 'C30J', 'C160', 'C27J', 'A400', 'P3', 'E2', 'US2', 'AN12', 'AN22', 'TU95', 'P8T',
+  'PC7', 'PC9', 'PC21', 'TEX2', 'T34', 'T6', 'E314',
+  // Business and utility turboprops
+  'BE10', 'BE20', 'BE30', 'B350', 'BE9L', 'BE9T', 'BE99', 'C208', 'F406', 'C425', 'C441', 'PC12',
+  'PC6T', 'TBM7', 'TBM8', 'TBM9', 'P180', 'MU2', 'PAY1', 'PAY2', 'PAY3', 'PAY4', 'KODI', 'AC90',
+  'AC95', 'DHC2', 'DHC3', 'GA8', 'P68', 'EPIC', 'M600',
+  // Piston singles and twins
+  'C150', 'C152', 'C162', 'C170', 'C172', 'C175', 'C177', 'C180', 'C182', 'C185', 'C195', 'C206',
+  'C207', 'C210', 'P210', 'C303', 'C310', 'C320', 'C340', 'C402', 'C404', 'C414', 'C421', 'PA18',
+  'PA20', 'PA22', 'PA23', 'PA24', 'PA25', 'PA27', 'PA28', 'P28A', 'P28B', 'P28R', 'P28T', 'PA30',
+  'PA31', 'PA32', 'P32R', 'P32T', 'PA34', 'PA38', 'PA44', 'PA46', 'AEST', 'BE23', 'BE24', 'BE33',
+  'BE35', 'BE36', 'BE55', 'BE58', 'BE60', 'BE76', 'BE95', 'M20P', 'M20T', 'SR20', 'SR22', 'S22T',
+  'DA20', 'DA40', 'DA42', 'DA50', 'DA62', 'DV20', 'G115', 'G120', 'TB10', 'TB20', 'TB21', 'TOBA',
+  'DR40', 'AA1', 'AA5', 'RV4', 'RV6', 'RV7', 'RV8', 'RV9', 'RV10', 'RV12', 'E300', 'PTS1', 'PTS2',
+  'YK52', 'Z42', 'AN2', 'DC3', 'P51', 'SPIT', 'J3', 'CH7A', 'C42', 'CRUZ',
+]);
+
+/** Light jets that report emitter category A1. */
+const LIGHT_JETS: ReadonlySet<string> = new Set(['SF50', 'EA50', 'C510', 'HDJT', 'PRM1', 'E50P', 'C25M']);
+
 const EMERGENCY_SQUAWKS: ReadonlySet<string> = new Set(['7500', '7600', '7700']);
 
 /** Altitude below which an airborne aircraft is "low" (m). */
@@ -76,13 +107,42 @@ export function colorRole(a: Aircraft): ColorRole {
   return 'normal';
 }
 
-export type ShapeKind = 'jet' | 'heli' | 'mil' | 'unknown';
+/** Propeller aircraft: known prop type, or a light aircraft / glider / ultralight category. */
+export function isProp(a: Aircraft): boolean {
+  if (a.typeCode !== undefined) {
+    if (PROP_TYPES.has(a.typeCode)) return true;
+    if (LIGHT_JETS.has(a.typeCode)) return false;
+  }
+  return a.category === 'A1' || a.category === 'B1' || a.category === 'B4';
+}
 
+export type ShapeKind = 'jet' | 'prop' | 'heli' | 'mil' | 'unknown';
+
+export const SHAPES: readonly ShapeKind[] = ['jet', 'prop', 'heli', 'mil', 'unknown'];
+
+/**
+ * Symbol shape: helicopter > military > propeller > unknown > jet. "Unknown" is an
+ * aircraft with neither type nor category, or without any direction to point in.
+ */
 export function shapeKind(a: Aircraft): ShapeKind {
   if (isHeli(a)) return 'heli';
   if (isMil(a)) return 'mil';
   if (a.trackDeg === undefined && a.trueHeadingDeg === undefined) return 'unknown';
+  if (isProp(a)) return 'prop';
+  if (a.typeCode === undefined && a.category === undefined) return 'unknown';
   return 'jet';
+}
+
+/**
+ * Inside the map's altitude range. minFt 0 = from the ground up (aircraft on
+ * the ground included); maxFt null = no upper limit. While the range is
+ * narrowed, aircraft without an altitude are left out.
+ */
+export function inAltRange(a: Aircraft, minFt: number, maxFt: number | null): boolean {
+  if (minFt <= 0 && maxFt === null) return true;
+  if (a.onGround) return minFt <= 0;
+  if (a.altFt === undefined) return false;
+  return a.altFt >= minFt && (maxFt === null || a.altFt <= maxFt);
 }
 
 /** Counts per filter for the filter bar. */

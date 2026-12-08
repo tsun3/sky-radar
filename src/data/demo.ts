@@ -9,10 +9,10 @@ import { parseFeed, type FeedSnapshot } from './normalize';
 interface Base {
   hex: string;
   flight?: string;
-  r: string;
-  t: string;
-  desc: string;
-  category: string;
+  r?: string;
+  t?: string;
+  desc?: string;
+  category?: string;
   dbFlags?: number;
   squawk?: string;
   emergency?: string;
@@ -61,6 +61,10 @@ const FIXED: DemoDef[] = [
   { kind: 'line', hex: '87c0f5', flight: 'EAGLE01', r: '52-8850', t: 'F15', desc: 'BOEING F-15 Eagle', category: 'A6', dbFlags: 1, alt: 22000, gs: 520, startBrg: 120, startKm: 48, track: 300, loopKm: 96 },
   // Low general aviation
   { kind: 'line', hex: '8521f0', flight: 'JA4123', r: 'JA4123', t: 'C172', desc: 'CESSNA 172 Skyhawk', category: 'A1', alt: 1800, gs: 95, startBrg: 78, startKm: 8, track: 300, loopKm: 16 },
+  // Regional turboprop
+  { kind: 'line', hex: '84a3d6', flight: 'JAC3741', r: 'JA06JC', t: 'AT76', desc: 'ATR 72-600', category: 'A2', alt: 13000, vr: -700, gs: 250, startBrg: 320, startKm: 42, track: 128, loopKm: 84 },
+  // Neither type nor category known: drawn with the "unknown" symbol
+  { kind: 'line', hex: '85f3c2', alt: 4300, gs: 135, startBrg: 30, startKm: 18, track: 250, loopKm: 36 },
   // Emergency
   { kind: 'line', hex: '8463b2', flight: 'ADO53', r: 'JA01HD', t: 'B763', desc: 'BOEING 767-300', category: 'A5', squawk: '7700', emergency: 'general', alt: 11000, vr: -1500, gs: 260, startBrg: 208, startKm: 34, track: 32, loopKm: 60 },
   // MLAT position
@@ -92,22 +96,35 @@ const TYPES: Array<[string, string, string]> = [
   ['DH8D', 'DE HAVILLAND DHC-8-400', 'A2'],
 ];
 
-function randomFleet(): DemoDef[] {
-  const r = rng(20261207);
+interface FleetOptions {
+  count: number;
+  seed: number;
+  /** Start distance from the observer (km). */
+  minKm: number;
+  maxKm: number;
+  /** Altitude range (ft). */
+  minAlt: number;
+  maxAlt: number;
+  /** First ICAO address, for numbered addresses that cannot clash (load test). */
+  hexBase?: number;
+}
+
+function randomFleet(o: FleetOptions): DemoDef[] {
+  const r = rng(o.seed);
   const out: DemoDef[] = [];
-  for (let i = 0; i < 22; i++) {
+  for (let i = 0; i < o.count; i++) {
     const [t, desc, category] = TYPES[Math.floor(r() * TYPES.length)];
-    const startKm = 60 + r() * 140;
+    const startKm = o.minKm + r() * (o.maxKm - o.minKm);
     const startBrg = r() * 360;
     out.push({
       kind: 'line',
-      hex: (0x840000 + Math.floor(r() * 0xffff)).toString(16),
+      hex: (o.hexBase !== undefined ? o.hexBase + i : 0x840000 + Math.floor(r() * 0xffff)).toString(16),
       flight: `${AIRLINES[Math.floor(r() * AIRLINES.length)]}${100 + Math.floor(r() * 899)}`,
       r: `JA${String(100 + Math.floor(r() * 899))}${String.fromCharCode(65 + Math.floor(r() * 26))}`,
       t,
       desc,
       category,
-      alt: 18000 + Math.round(r() * 22) * 1000,
+      alt: o.minAlt + Math.round((r() * (o.maxAlt - o.minAlt)) / 1000) * 1000,
       gs: 380 + Math.round(r() * 120),
       startBrg,
       startKm,
@@ -118,7 +135,9 @@ function randomFleet(): DemoDef[] {
   return out;
 }
 
-const ALL: DemoDef[] = [...FIXED, ...randomFleet()];
+const ALL: DemoDef[] = [...FIXED, ...randomFleet({ count: 22, seed: 20261207, minKm: 60, maxKm: 200, minAlt: 18_000, maxAlt: 40_000 })];
+/** Most extra aircraft a load test may ask for. */
+export const MAX_STRESS = 5000;
 /** Offset so the scene does not start with every aircraft at its start point. */
 const T0 = 150;
 
@@ -173,10 +192,17 @@ function record(def: DemoDef, lat0: number, lon0: number, tSec: number, idx: num
 
 export class DemoTraffic {
   private readonly start = Date.now();
+  private defs: DemoDef[] = ALL;
+
+  /** Add `count` random aircraft within 400 km, to try the map with a busy sky (?demo=1&stress=1500). */
+  setStress(count: number): void {
+    const n = Math.max(0, Math.min(MAX_STRESS, Math.round(count)));
+    this.defs = n ? [...ALL, ...randomFleet({ count: n, seed: 7, minKm: 5, maxKm: 400, minAlt: 1_000, maxAlt: 41_000, hexBase: 0x900000 })] : ALL;
+  }
 
   snapshot(lat0: number, lon0: number, now: number = Date.now()): FeedSnapshot {
     const tSec = T0 + (now - this.start) / 1000;
-    const ac = ALL.map((d, i) => record(d, lat0, lon0, tSec, i));
+    const ac = this.defs.map((d, i) => record(d, lat0, lon0, tSec, i));
     return parseFeed({ now, ac }, now);
   }
 }

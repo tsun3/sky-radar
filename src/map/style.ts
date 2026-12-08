@@ -51,7 +51,7 @@ export function nameExpr(lang: Lang): ExpressionSpecification {
 }
 
 /** Airport label: IATA (or ICAO) code, with the name underneath when zoomed in. */
-function airportExpr(lang: Lang): ExpressionSpecification {
+export function airportExpr(lang: Lang): ExpressionSpecification {
   const code: ExpressionSpecification = ['coalesce', ['get', 'iata'], ['get', 'icao'], ''];
   return ['step', ['zoom'], code, 11, ['case', ['!=', code, ''], ['concat', code, '\n', nameExpr(lang)], nameExpr(lang)]];
 }
@@ -274,4 +274,55 @@ export function radarStyle(lang: Lang): StyleSpecification {
       ...labels(lang),
     ],
   };
+}
+
+/** Label layers and their text in a language: switched in place, so added layers survive. */
+export function labelFields(lang: Lang): Array<[layer: string, field: ExpressionSpecification]> {
+  const name = nameExpr(lang);
+  return [
+    ['water-name', name],
+    ['place-village', name],
+    ['place-town', name],
+    ['place-city', name],
+    ['airport', airportExpr(lang)],
+  ];
+}
+
+export type MapTheme = 'radar' | 'map';
+
+type ThemeEntry = [layer: string, kind: 'paint' | 'layout', property: string, value: string | number];
+
+/**
+ * Colours that differ between the radar's dim background and map mode: the
+ * same dark family, a little brighter, with airport names easier to read.
+ * The radar values are the style's own (see C above).
+ */
+export function themeEntries(theme: MapTheme): ThemeEntry[] {
+  const m = theme === 'map';
+  return [
+    ['land', 'paint', 'background-color', m ? '#101c23' : C.land],
+    ['water', 'paint', 'fill-color', m ? '#050d13' : C.water],
+    ['urban', 'paint', 'fill-color', m ? '#15232b' : C.urban],
+    ['coast', 'paint', 'line-color', m ? 'rgba(54,226,255,0.45)' : C.coast],
+    ['lake-edge', 'paint', 'line-color', m ? 'rgba(54,226,255,0.3)' : C.lake],
+    ['river', 'paint', 'line-color', m ? 'rgba(54,226,255,0.24)' : C.river],
+    ['border-pref', 'paint', 'line-color', m ? 'rgba(200,230,240,0.24)' : C.pref],
+    ['border-country', 'paint', 'line-color', m ? 'rgba(200,230,240,0.4)' : C.border],
+    ['road-motorway', 'paint', 'line-color', m ? 'rgba(143,233,255,0.3)' : C.motorway],
+    ['road-major', 'paint', 'line-color', m ? 'rgba(143,233,255,0.19)' : C.major],
+    ['road-minor', 'paint', 'line-color', m ? 'rgba(143,233,255,0.12)' : C.minor],
+    ['road-street', 'paint', 'line-color', m ? 'rgba(143,233,255,0.09)' : C.street],
+    ['rail', 'paint', 'line-color', m ? 'rgba(255,236,214,0.22)' : C.rail],
+    ['apron', 'paint', 'fill-color', m ? 'rgba(143,233,255,0.1)' : C.apron],
+    ['runway-area', 'paint', 'fill-color', m ? 'rgba(143,233,255,0.55)' : C.runway],
+    ['runway', 'paint', 'line-color', m ? 'rgba(143,233,255,0.55)' : C.runway],
+    ['taxiway', 'paint', 'line-color', m ? 'rgba(143,233,255,0.3)' : C.taxiway],
+    ['place-city', 'paint', 'text-color', m ? 'rgba(220,240,247,0.74)' : C.city],
+    ['place-town', 'paint', 'text-color', m ? 'rgba(220,240,247,0.62)' : C.town],
+    ['place-village', 'paint', 'text-color', m ? 'rgba(220,240,247,0.5)' : C.village],
+    ['water-name', 'paint', 'text-color', m ? 'rgba(54,226,255,0.5)' : C.waterLabel],
+    ['airport', 'paint', 'text-color', m ? 'rgba(160,238,255,0.95)' : C.airport],
+    ['airport', 'layout', 'text-size', m ? 12 : 10.5],
+    ['airport', 'layout', 'text-padding', m ? 2 : 4],
+  ];
 }

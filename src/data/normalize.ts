@@ -22,6 +22,16 @@ function str(v: unknown): string | undefined {
   return s === '' ? undefined : s;
 }
 
+/**
+ * Callsign without the "@" padding of Mode S identification messages: some
+ * transponders send "@@@@@@@@" (no callsign set), which means none.
+ */
+export function callsign(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const s = v.replace(/@/g, '').trim();
+  return s === '' ? undefined : s;
+}
+
 export function sourceKind(type: unknown): SourceKind {
   if (typeof type !== 'string') return 'unknown';
   if (type === 'mlat') return 'mlat';
@@ -79,7 +89,7 @@ export function parseAircraft(r: Rec, base: number): Aircraft | null {
 
   return {
     hex,
-    flight: str(r.flight),
+    flight: callsign(r.flight),
     reg: str(r.r),
     typeCode: str(r.t)?.toUpperCase(),
     desc: str(r.desc),

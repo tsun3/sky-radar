@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampRange, MAX_RANGE_M, MIN_RANGE_M, niceFloor125, next125, RANGE_STEPS, ringStep, ringValues, snapRange, stepRange } from '../src/radar/scale';
+import { clampRange, MAX_RANGE_M, MIN_RANGE_M, next125, niceFloor125, RANGE_STEPS, ringStep, ringValues, scaleBar, snapRange, stepRange } from '../src/radar/scale';
 
 describe('1-2-5 scale', () => {
   it('niceFloor125', () => {
@@ -71,5 +71,24 @@ describe('1-2-5 scale', () => {
     expect(ringValues(37)).toEqual([10, 20, 30]);
     expect(ringValues(4.6)).toEqual([1, 2, 3, 4]);
     expect(ringValues(1.1)).toEqual([0.2, 0.4, 0.6, 0.8, 1]);
+  });
+});
+
+describe('map scale bar', () => {
+  it('shows the longest 1-2-5 distance that fits', () => {
+    // 84 px = 13.7 km → 10 km.
+    const b = scaleBar(84 / 13_700, 1000);
+    expect(b.m).toBe(10_000);
+    expect(b.px).toBeCloseTo(61.3, 1);
+    // 84 px = 4.6 km → 2 km; 84 px = 600 m → 0.5 km.
+    expect(scaleBar(84 / 4_600, 1000).m).toBe(2_000);
+    expect(scaleBar(84 / 600, 1000).m).toBe(500);
+  });
+
+  it('uses round numbers of the display unit', () => {
+    const nm = 1852;
+    const b = scaleBar(84 / (60 * nm), nm);
+    expect(b.m / nm).toBe(50);
+    expect(scaleBar(84 / (0.33 * nm), nm).m / nm).toBeCloseTo(0.2, 10);
   });
 });

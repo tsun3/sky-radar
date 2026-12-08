@@ -70,6 +70,8 @@ export interface FeedOptions {
   tracks: TrackStore;
   demo: DemoTraffic;
   query: () => FeedQuery;
+  /** Where the sample traffic flies: around the observer, wherever the map is. */
+  demoAnchor: () => { lat: number; lon: number };
   settings: () => FeedSettings;
   onStatus: (s: FeedStatus) => void;
   onData: () => void;
@@ -193,10 +195,42 @@ export class Feed {
     this.controller?.abort();
   }
 
-  /** Fetch again soon, e.g. after the range or location changed. */
+  /**
+   * Fetch again soon, e.g. after the range, the location or the map view
+   * changed. ADS-B Exchange (10,000 requests a month) is still asked at most
+   * once per its polling interval.
+   */
   refresh(delayMs = 500): void {
     if (!this.running) return;
-    this.schedule(delayMs);
+    this.schedule(Math.max(delayMs, this.adsbxWaitMs()));
+  }
+
+  /** Epoch ms of the latest request to any provider (0 = none yet). */
+  lastRequestTime(): number {
+    return Math.max(0, ...Object.values(this.lastRequestAt));
+  }
+
+  /**
+   * Wait for a provider's turn and count the request, for lookups made outside
+   * the regular polling (search, a selected aircraft far away): together with
+   * the polls they stay within one request per `gapMs`.
+   */
+  async pace(id: LiveProviderId, signal?: AbortSignal): Promise<void> {
+    for (;;) {
+      const wait = (this.lastRequestAt[id] ?? 0) + PROVIDERS[id].gapMs - Date.now();
+      if (wait <= 0) break;
+      await sleep(wait);
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    }
+    this.lastRequestAt[id] = Date.now();
+  }
+
+  /** Time left before ADS-B Exchange may be asked again, when it is the source in use. */
+  private adsbxWaitMs(): number {
+    const s = this.o.settings();
+    if (s.demo || (s.source !== 'adsbx' && this.status.provider !== 'adsbx')) return 0;
+    const last = this.lastRequestAt.adsbx;
+    return last === undefined ? 0 : Math.max(0, last + PROVIDERS.adsbx.minPollSec * 1000 - Date.now());
   }
 
   /**
@@ -269,7 +303,8 @@ export class Feed {
 
     if (s.demo) {
       const now = Date.now();
-      this.o.tracks.ingest(this.o.demo.snapshot(q.lat, q.lon, now), now);
+      const anchor = this.o.demoAnchor();
+      this.o.tracks.ingest(this.o.demo.snapshot(anchor.lat, anchor.lon, now), now);
       this.lastQuery = q;
       this.setStatus({ state: 'ok', provider: 'demo', lastOk: now });
       this.o.onData();
