@@ -81,8 +81,12 @@ const TIMEOUT_MS = 10_000;
 const ADSBX_USAGE_KEY = 'skyradar.adsbxUsage';
 /** A provider that refuses the relay is asked again after this long. */
 const BLOCKED_COOLDOWN_MS = 30 * 60_000;
-/** Longest wait for a quota to reset before asking again (quotas are daily; a reload asks at once). */
-const MAX_LIMIT_WAIT_MS = 24 * 3600_000;
+/**
+ * Longest wait after a rate limit. Quotas are counted per IP address, and the
+ * relay's outgoing address changes from time to time, so a used-up daily quota
+ * may be available again long before its reset: ask again every 10 minutes.
+ */
+const MAX_LIMIT_WAIT_MS = 10 * 60_000;
 const ADSBX_MONTHLY_LIMIT = 10_000;
 
 function sleep(ms: number): Promise<void> {
@@ -120,7 +124,7 @@ export function classifyFailure(
   if (relayError === 'unreachable') return { problem: 'network' };
   if (status === 429) {
     const quota = headers.get('X-RateLimit-Remaining')?.trim() === '0';
-    const wait = rateLimitWaitMs(headers, now) ?? (quota ? 3600_000 : 120_000);
+    const wait = rateLimitWaitMs(headers, now) ?? (quota ? MAX_LIMIT_WAIT_MS : 120_000);
     return { problem: quota ? 'quota' : 'rate', waitMs: Math.min(MAX_LIMIT_WAIT_MS, Math.max(30_000, wait)) };
   }
   if (id === 'adsbx' && (status === 401 || status === 403)) return { problem: 'auth', waitMs: BLOCKED_COOLDOWN_MS };

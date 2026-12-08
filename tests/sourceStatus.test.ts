@@ -36,13 +36,12 @@ describe('failure classification', () => {
     expect(page.problem).toBe('blocked');
   });
 
-  it('a used-up quota waits for the reset, at most a day', () => {
+  it('a used-up quota is asked again within 10 minutes (the relay address may change)', () => {
     const h = headers({ 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': '46440' });
-    expect(classifyFailure('adsblol', 429, h, NOW)).toEqual({ problem: 'quota', waitMs: 46_440_000 });
-    const far = headers({ 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': String(3 * 86_400) });
-    expect(classifyFailure('adsblol', 429, far, NOW)).toEqual({ problem: 'quota', waitMs: 24 * HOUR });
-    const soon = headers({ 'X-RateLimit-Remaining': '0', 'Retry-After': '600' });
-    expect(classifyFailure('adsblol', 429, soon, NOW)).toEqual({ problem: 'quota', waitMs: 10 * MIN });
+    expect(classifyFailure('adsblol', 429, h, NOW)).toEqual({ problem: 'quota', waitMs: 10 * MIN });
+    const soon = headers({ 'X-RateLimit-Remaining': '0', 'Retry-After': '120' });
+    expect(classifyFailure('adsblol', 429, soon, NOW)).toEqual({ problem: 'quota', waitMs: 2 * MIN });
+    expect(classifyFailure('adsblol', 429, headers({ 'X-RateLimit-Remaining': '0' }), NOW)).toEqual({ problem: 'quota', waitMs: 10 * MIN });
   });
 
   it('a short rate limit waits at least 30 s', () => {
@@ -79,11 +78,13 @@ describe('source status text', () => {
     expect(healthText({ ok: true, lastTry: NOW - 5000, lastOk: NOW - 5000 }, NOW)).toBe('正常（5秒前に取得）');
     const blocked: ProviderHealth = { ok: false, lastTry: NOW, problem: 'blocked', httpStatus: 403, retryAt: NOW + 28 * MIN };
     expect(healthText(blocked, NOW)).toBe('中継からの接続を拒否されています · 28分後に再試行');
-    const quota: ProviderHealth = { ok: false, lastTry: NOW, problem: 'quota', httpStatus: 429, retryAt: NOW + 12.9 * HOUR };
-    expect(healthText(quota, NOW)).toBe('今日の利用上限に達しました（13時間後に回復）');
+    const quota: ProviderHealth = { ok: false, lastTry: NOW, problem: 'quota', httpStatus: 429, retryAt: NOW + 9.5 * MIN };
+    expect(healthText(quota, NOW)).toBe('今日の利用上限に達しました · 10分後に再試行');
+    const rate: ProviderHealth = { ok: false, lastTry: NOW, problem: 'rate', httpStatus: 429, retryAt: NOW + 40_000 };
+    expect(healthText(rate, NOW)).toBe('回数制限中です · 40秒後に再試行');
     expect(healthText({ ok: false, lastTry: NOW, problem: 'http', httpStatus: 500 }, NOW)).toBe('エラー（HTTP 500）');
     setLang('en');
-    expect(healthText(quota, NOW)).toBe('Daily quota used up (resets in 13 h)');
+    expect(healthText(quota, NOW)).toBe('Daily quota used up · retry in 10 min');
   });
 
   it('lists the sources the setting uses', () => {

@@ -1,6 +1,6 @@
-import type { ProviderHealth } from '../data/fetcher';
+import type { ProviderHealth, ProviderProblem } from '../data/fetcher';
 import { PROVIDERS, type LiveProviderId } from '../data/providers';
-import { t } from '../i18n';
+import { t, type MsgKey } from '../i18n';
 import { fmtWait } from '../i18n/format';
 import type { SourceSetting } from '../types';
 
@@ -17,32 +17,23 @@ export function providersShown(source: SourceSetting, adsbxKey: string): LivePro
   return adsbxKey.trim() ? ['adsbfi', 'adsblol', 'adsbx'] : ['adsbfi', 'adsblol'];
 }
 
-/** One provider's state in words, e.g. "今日の利用上限に達しました（13時間後に回復）". */
+const PROBLEM_KEY: Record<ProviderProblem, MsgKey> = {
+  blocked: 'src.blocked',
+  quota: 'src.quota',
+  rate: 'src.rate',
+  auth: 'src.auth',
+  http: 'src.http',
+  timeout: 'src.timeout',
+  network: 'src.network',
+  data: 'src.data',
+};
+
+/** One provider's state in words, e.g. "今日の利用上限に達しました · 9分後に再試行". */
 export function healthText(h: ProviderHealth | undefined, now: number): string {
   if (!h) return t('src.untried');
   if (h.ok) return t('src.ok', { t: fmtWait(now - (h.lastOk ?? now)) });
-  const wait = h.retryAt !== undefined && h.retryAt > now ? fmtWait(h.retryAt - now) : null;
-  switch (h.problem) {
-    case 'quota':
-      return t('src.quota', { t: wait ?? fmtWait(0) });
-    case 'rate':
-      return t('src.rate', { t: wait ?? fmtWait(0) });
-    default: {
-      const text =
-        h.problem === 'blocked'
-          ? t('src.blocked')
-          : h.problem === 'auth'
-            ? t('src.auth')
-            : h.problem === 'http'
-              ? t('src.http', { s: h.httpStatus ?? '?' })
-              : h.problem === 'timeout'
-                ? t('src.timeout')
-                : h.problem === 'data'
-                  ? t('src.data')
-                  : t('src.network');
-      return wait ? `${text} · ${t('src.retry', { t: wait })}` : text;
-    }
-  }
+  const text = t(PROBLEM_KEY[h.problem ?? 'network'], { s: h.httpStatus ?? '?' });
+  return h.retryAt !== undefined && h.retryAt > now ? `${text} · ${t('src.retry', { t: fmtWait(h.retryAt - now) })}` : text;
 }
 
 /** Status of every provider in use, for the settings sheet and the no-data card. */
