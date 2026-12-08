@@ -1,10 +1,11 @@
 import { colorRole, shapeKind, type ColorRole, type ShapeKind } from '../data/classify';
 import { pointsSince, type Track } from '../data/tracks';
 import { destination, FT_TO_M, KT_TO_MS, toRad } from '../geo/geo';
-import { AzimuthalProjection } from '../geo/projection';
+import { AzimuthalProjection, type Projection } from '../geo/projection';
 import { cardinals, t } from '../i18n';
 import { distUnitM, fmtAltTag, fmtRange, fmtSpeedTag, units } from '../i18n/format';
 import type { Aircraft } from '../types';
+import { Gestures } from './gestures';
 import { maxLabelsForRange, placeLabels, type LabelRequest, type Rect } from './labels';
 import { ringValues } from './scale';
 import type { SceneItem } from './scene';
@@ -60,17 +61,31 @@ interface Drawn {
 }
 
 interface TrailCache {
+  p: Projection;
   v: number;
   n: number;
   t0: number;
   xy: number[];
 }
 
+export interface RadarHandlers {
+  /** An aircraft was tapped (hex), or empty scope (null). */
+  onTap(hex: string | null): void;
+  /** Pinch / wheel: multiply the range by `factor` (> 1 zooms out). */
+  onZoom(factor: number): void;
+  onZoomEnd(): void;
+}
+
 export class RadarView {
   readonly root: HTMLDivElement;
   readonly overlay: HTMLDivElement;
+  /** Holder for the background map, under the canvases and masked to the scope. */
+  readonly mapHost: HTMLDivElement;
+  /** Observer-centred azimuthal projection, used whenever no map projection is set. */
   readonly proj = new AzimuthalProjection();
   geometry: Geometry = { w: 0, h: 0, cx: 0, cy: 0, r: 1 };
+  /** Map-backed projection (map.project) while the background map is shown. */
+  private mapProj: Projection | null = null;
 
   private readonly bg: HTMLCanvasElement;
   private readonly fg: HTMLCanvasElement;
@@ -84,14 +99,16 @@ export class RadarView {
   private drawn: Array<{ hex: string; x: number; y: number }> = [];
   /** Text on the static layer that data tags should not cover. */
   private staticText: { hard: Rect[]; soft: Rect[] } = { hard: [], soft: [] };
-  private down: { x: number; y: number; t: number; id: number } | null = null;
 
   constructor(
     parent: HTMLElement,
-    private readonly onTap: (hex: string | null) => void,
+    private readonly h: RadarHandlers,
   ) {
     this.root = document.createElement('div');
     this.root.className = 'stage';
+    this.mapHost = document.createElement('div');
+    this.mapHost.className = 'bgmap';
+    this.mapHost.setAttribute('aria-hidden', 'true');
     this.bg = document.createElement('canvas');
     this.fg = document.createElement('canvas');
     this.sweep = document.createElement('div');
@@ -100,16 +117,28 @@ export class RadarView {
     vignette.className = 'vignette';
     this.overlay = document.createElement('div');
     this.overlay.className = 'stage-overlay';
-    this.root.append(this.bg, this.sweep, this.fg, vignette, this.overlay);
+    this.root.append(this.mapHost, this.bg, this.sweep, this.fg, vignette, this.overlay);
     parent.append(this.root);
     this.bgCtx = this.bg.getContext('2d')!;
     this.fgCtx = this.fg.getContext('2d')!;
 
     new ResizeObserver(() => this.resize()).observe(this.root);
-    this.fg.addEventListener('pointerdown', this.onPointerDown);
-    this.fg.addEventListener('pointerup', this.onPointerUp);
-    this.fg.addEventListener('pointercancel', () => (this.down = null));
+    new Gestures(this.fg, {
+      onTap: (x, y) => this.tapAt(x, y),
+      onZoom: (f) => this.h.onZoom(f),
+      onZoomEnd: () => this.h.onZoomEnd(),
+    });
     this.resize();
+  }
+
+  /** Use the background map's projection (null: back to the built-in one). */
+  setProjection(p: Projection | null): void {
+    this.mapProj = p;
+  }
+
+  /** The projection aircraft are drawn with. */
+  get projection(): Projection {
+    return this.mapProj ?? this.proj;
   }
 
   /** Force the static layer (rings, ticks, labels) to be redrawn. */
@@ -136,6 +165,10 @@ export class RadarView {
     s.top = `${h / 2 - r}px`;
     s.width = `${2 * r}px`;
     s.height = `${2 * r}px`;
+    const m = this.mapHost.style;
+    m.setProperty('--cx', `${w / 2}px`);
+    m.setProperty('--cy', `${h / 2}px`);
+    m.setProperty('--r', `${r}px`);
     this.staticKey = '';
   }
 
@@ -200,7 +233,13 @@ export class RadarView {
     const pxPerM = r / st.rangeM;
     const rings = ringValues(st.rangeM / unitM);
     ctx.lineWidth = 1;
-    for (const v of rings) {
+    // With a free (pinch-zoomed) range the outer circle is usually not a ring:
+    // drop a ring that would crowd it, keep one that coincides with it.
+    const shown = rings.filter((v) => {
+      const rr = v * unitM * pxPerM;
+      return rr <= r - 10 || Math.abs(rr - r) < 1;
+    });
+    for (const v of shown) {
       const rr = v * unitM * pxPerM;
       if (rr > r - 1) continue;
       ctx.strokeStyle = 'rgba(54,226,255,0.2)';
@@ -273,7 +312,7 @@ export class RadarView {
 
     // Ring labels on the 45° diagonal (upper right of the screen).
     ctx.font = `600 10px ${FONT}`;
-    for (const v of rings) {
+    for (const v of shown) {
       const rr = Math.min(v * unitM * pxPerM, r);
       const x = cx + rr * Math.SQRT1_2;
       const y = cy - rr * Math.SQRT1_2;
@@ -311,7 +350,8 @@ export class RadarView {
   private drawDynamic(scene: readonly SceneItem[], st: RenderState, now: number): void {
     const ctx = this.fgCtx;
     const { w, h, cx, cy, r } = this.geometry;
-    const p = this.proj;
+    const p = this.projection;
+    const onMap = p !== this.proj;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     const blinkOn = st.reducedMotion || now % 1000 < 600;
@@ -319,7 +359,7 @@ export class RadarView {
     const items: Drawn[] = [];
     for (const it of scene) {
       if (it.distM > st.rangeM * 1.04) continue;
-      const s = p.polar(it.distM, it.brgDeg);
+      const s = onMap ? p.project(it.lat, it.lon) : p.polar(it.distM, it.brgDeg);
       const ac = it.tr.ac;
       const role = colorRole(ac);
       items.push({ it, ac, x: s.x, y: s.y, role, shape: shapeKind(ac), color: COLORS[role] });
@@ -408,14 +448,15 @@ export class RadarView {
     const tr = d.it.tr;
     const pts = pointsSince(tr, now - TRAIL_MS);
     if (pts.length === 0) return;
+    const p = this.projection;
     let cache = this.trailCache.get(tr);
-    if (!cache || cache.v !== this.proj.version || cache.n !== pts.length || cache.t0 !== pts[0].t) {
+    if (!cache || cache.p !== p || cache.v !== p.version || cache.n !== pts.length || cache.t0 !== pts[0].t) {
       const xy: number[] = [];
       for (const pt of pts) {
-        const s = this.proj.project(pt.lat, pt.lon);
+        const s = p.project(pt.lat, pt.lon);
         xy.push(s.x, s.y);
       }
-      cache = { v: this.proj.version, n: pts.length, t0: pts[0].t, xy };
+      cache = { p, v: p.version, n: pts.length, t0: pts[0].t, xy };
       this.trailCache.set(tr, cache);
     }
     ctx.fillStyle = d.color;
@@ -601,18 +642,7 @@ export class RadarView {
 
   // ----------------------------------------------------------------- input
 
-  private onPointerDown = (e: PointerEvent): void => {
-    this.down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
-  };
-
-  private onPointerUp = (e: PointerEvent): void => {
-    const down = this.down;
-    this.down = null;
-    if (!down || down.id !== e.pointerId) return;
-    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12 || performance.now() - down.t > 700) return;
-    const rect = this.root.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+  private tapAt(x: number, y: number): void {
     let best: string | null = null;
     let bestD = 26;
     for (const d of this.drawn) {
@@ -623,9 +653,9 @@ export class RadarView {
       }
     }
     const { cx, cy, r } = this.geometry;
-    if (best) this.onTap(best);
-    else if (Math.hypot(x - cx, y - cy) <= r) this.onTap(null);
-  };
+    if (best) this.h.onTap(best);
+    else if (Math.hypot(x - cx, y - cy) <= r) this.h.onTap(null);
+  }
 }
 
 /** Second line of a data tag: altitude + climb/descent arrow + ground speed. */

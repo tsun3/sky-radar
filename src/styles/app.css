@@ -285,6 +285,29 @@ p {
   position: absolute;
   inset: 0;
   overflow: hidden;
+  /* Pinch zooms the radar, not the page. */
+  touch-action: none;
+}
+
+/* Background map: full stage, shown only inside the scope (soft edge). */
+.bgmap {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+  -webkit-mask-image: radial-gradient(circle var(--r, 0px) at var(--cx, 50%) var(--cy, 50%), #000 calc(var(--r, 0px) - 3px), transparent var(--r, 0px));
+  mask-image: radial-gradient(circle var(--r, 0px) at var(--cx, 50%) var(--cy, 50%), #000 calc(var(--r, 0px) - 3px), transparent var(--r, 0px));
+}
+
+.bgmap.ready {
+  opacity: 1;
+}
+
+/* (two classes: MapLibre's .maplibregl-map would otherwise make it position: relative) */
+.bgmap > .bgmap-canvas {
+  position: absolute;
+  inset: 0;
 }
 .stage canvas {
   position: absolute;
@@ -776,15 +799,29 @@ p {
 .footer {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 22px;
+  column-gap: 6px;
+  min-height: 22px;
   padding: 0 10px;
   overflow: hidden;
   font-size: 10px;
+  line-height: 15px;
   white-space: nowrap;
   color: var(--muted);
+}
+.footer.has-map {
+  padding: 2px 10px 1px;
+}
+.f-map {
+  flex-basis: 100%;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+}
+.f-map:empty {
+  display: none;
 }
 .footer a {
   margin: -12px 0;

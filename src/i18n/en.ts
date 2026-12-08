@@ -133,6 +133,9 @@ export const en: Record<MsgKey, string> = {
   'settings.intervalSec': '{s} s',
   'settings.demo': 'Demo mode',
   'settings.demoHint': 'Show sample aircraft instead of live data.',
+  'settings.map': 'Map',
+  'settings.mapShow': 'Show a map behind the radar',
+  'settings.mapHint': 'Downloads map data from OpenFreeMap. Pinch with two fingers to set the range (1–200 km).',
   'settings.language': 'Language',
   'settings.compass': 'Compass',
   'settings.declination': 'Correct magnetic north to true north',
@@ -143,13 +146,14 @@ export const en: Record<MsgKey, string> = {
   'settings.unitDist': 'Distance',
   'settings.unitsDefault': 'Match language',
   'settings.credits': 'Data & credits',
-  'settings.creditsBody': 'Aircraft data: adsb.fi (personal, non-commercial use only), adsb.lol (ODbL), ADS-B Exchange. Aircraft without ADS-B etc. are not shown. Positions may lag by seconds.',
+  'settings.creditsBody': 'Aircraft data: adsb.fi (personal, non-commercial use only), adsb.lol (ODbL), ADS-B Exchange. Map: OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors. Aircraft without ADS-B etc. are not shown. Positions may lag by seconds.',
   'settings.quota': '{n} requests left',
   'settings.on': 'ON',
   'settings.off': 'OFF',
   'settings.version': 'Version {v} ({d})',
 
   'footer.data': 'Data',
+  'footer.map': 'Map',
   'footer.notice': 'Aircraft without ADS-B etc. are not shown',
   'footer.sample': 'Showing sample data',
 
@@ -161,6 +165,7 @@ export const en: Record<MsgKey, string> = {
   'msg.compassUnavailable': 'Compass is not available on this device',
   'msg.rateLimited': '{p} hit its rate limit. Using another source for a while.',
   'msg.openSettings': 'Open settings',
+  'msg.mapFailed': 'Could not load the map. Showing the radar without it.',
   'a11y.scope': 'Radar scope. Tap an aircraft to select it',
 
   'preset.tokyo': 'Tokyo Station',

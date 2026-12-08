@@ -14,7 +14,8 @@
   "dependencies": {
     "@fontsource/chakra-petch": "^5.3.1",
     "@fontsource/noto-sans-jp": "^5.3.2",
-    "geomagnetism": "^0.2.0"
+    "geomagnetism": "^0.2.0",
+    "maplibre-gl": "^6.21.0"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

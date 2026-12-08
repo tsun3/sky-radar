@@ -6,9 +6,10 @@ import { TrackStore } from './data/tracks';
 import { FT_TO_M, haversine, NM_TO_M, normDeg } from './geo/geo';
 import { declinationDeg } from './geo/magnetic';
 import { getLang, setLang, t, type Lang } from './i18n';
-import { distUnitM, fmtCoord, fmtNum, fmtRange, setUnitOverride, UNIT_LABEL, units } from './i18n/format';
+import { distUnitM, fmtCoord, fmtNum, fmtRange, fmtRangeValue, setUnitOverride, UNIT_LABEL, units } from './i18n/format';
+import { BackgroundMap, type MapFailure, type MapView } from './map/BackgroundMap';
 import { RadarView } from './radar/RadarView';
-import { ringStep, snapRange, stepRange } from './radar/scale';
+import { clampRange, ringStep, snapRange, stepRange } from './radar/scale';
 import { buildScene, targetInfo, type SceneItem } from './radar/scene';
 import { CompassService } from './sensors/compass';
 import { GpsService, type GpsFix } from './sensors/location';
@@ -30,6 +31,8 @@ interface SessionOverrides {
   loc?: { lat: number; lon: number; altM: number };
   /** Fixed compass heading (true north), for testing without a phone. */
   heading?: number;
+  /** Background map on/off. */
+  map?: boolean;
 }
 
 const LAST_FIX_KEY = 'skyradar.lastFix';
@@ -74,6 +77,12 @@ export class App {
   private lastFrame = 0;
   private lastUi = 0;
   private lastRateToast = 0;
+  /** Range change by pinch / wheel not yet committed (saved, refetched). */
+  private zooming = false;
+  private bgMap: BackgroundMap | null = null;
+  /** MapLibre could not start in this browser: stay without a map this session. */
+  private mapBroken = false;
+  private mapErrorShown = false;
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   private readonly radar: RadarView;
@@ -95,8 +104,7 @@ export class App {
     document.documentElement.lang = this.s.lang;
     document.title = t('app.title');
     setUnitOverride(this.s.units ?? {});
-    const unitM = distUnitM();
-    this.s.rangeM = snapRange(this.s.rangeM / unitM, units().dist) * unitM;
+    this.s.rangeM = clampRange(this.s.rangeM);
 
     // --- layout
     this.topbar = new TopBar({
@@ -106,7 +114,11 @@ export class App {
     this.filters = new FilterBar((f) => this.update({ filter: f }));
     this.filters.setActive(this.s.filter);
     const stageWrap = el('main', { class: 'stage-wrap' });
-    this.radar = new RadarView(stageWrap, (hex) => this.onTap(hex));
+    this.radar = new RadarView(stageWrap, {
+      onTap: (hex) => this.onTap(hex),
+      onZoom: (f) => this.onPinch(f),
+      onZoomEnd: () => this.onPinchEnd(),
+    });
     this.radar.root.dataset.i18nAria = 'a11y.scope';
     this.radar.root.setAttribute('aria-label', t('a11y.scope'));
     this.corners = new Corners(this.radar.overlay, {
@@ -166,6 +178,7 @@ export class App {
 
     if (this.s.locMode === 'gps' && !this.session.loc) this.gps.start();
     this.feed.start();
+    this.syncMap();
 
     // Canvas text needs the web fonts: load them explicitly, then redraw.
     const fonts = ['500 9px "Chakra Petch"', '600 10px "Chakra Petch"', '600 11px "Chakra Petch"', '700 13px "Chakra Petch"'];
@@ -192,7 +205,9 @@ export class App {
       this.session.loc = { lat, lon, altM: num(q.get('alt')) ?? 0 };
     }
     const range = num(q.get('range'));
-    if (range !== undefined && range >= 0.5 && range <= 400) this.s.rangeM = range * 1000;
+    if (range !== undefined && range > 0) this.s.rangeM = clampRange(range * 1000);
+    const map = q.get('map');
+    if (map !== null) this.session.map = map !== '0' && map !== 'false';
     const heading = num(q.get('heading'));
     if (heading !== undefined) this.session.heading = normDeg(heading);
     const sel = q.get('select');
@@ -203,6 +218,10 @@ export class App {
 
   private isDemo(): boolean {
     return this.session.demo ?? this.s.demo;
+  }
+
+  private mapWanted(): boolean {
+    return (this.session.map ?? this.s.map) && !this.mapBroken;
   }
 
   observer(): Observer {
@@ -243,11 +262,16 @@ export class App {
       unitsChanged = true;
     }
     if (unitsChanged) {
-      // Keep the range on a preset of the (possibly new) distance unit.
+      // Put the range on a preset of the (possibly new) distance unit.
       const unitM = distUnitM();
-      this.s.rangeM = snapRange(this.s.rangeM / unitM, units().dist) * unitM;
+      this.s.rangeM = clampRange(snapRange(this.s.rangeM / unitM, units().dist) * unitM);
       translateTree(document.body);
       this.radar.invalidate();
+      this.bgMap?.setLang(getLang());
+    }
+    if (patch.map !== undefined) {
+      this.session.map = undefined;
+      this.syncMap();
     }
     if (patch.locMode !== undefined || patch.presetId !== undefined || patch.manual !== undefined) {
       this.session.loc = undefined;
@@ -279,7 +303,71 @@ export class App {
 
   private zoom(dir: 1 | -1): void {
     const unitM = distUnitM();
-    this.update({ rangeM: stepRange(this.s.rangeM / unitM, dir, units().dist) * unitM });
+    this.zooming = false;
+    this.update({ rangeM: clampRange(stepRange(this.s.rangeM / unitM, dir, units().dist) * unitM) });
+  }
+
+  /** Pinch / wheel: follow the fingers live; save and refetch once the gesture ends. */
+  private onPinch(factor: number): void {
+    const next = clampRange(this.s.rangeM * factor);
+    if (next === this.s.rangeM) return;
+    this.s.rangeM = next;
+    this.zooming = true;
+    this.showRange();
+  }
+
+  private onPinchEnd(): void {
+    if (!this.zooming) return;
+    this.zooming = false;
+    // update() saves it and refetches (after 500 ms) only if the fetch radius grew.
+    this.update({ rangeM: this.s.rangeM });
+  }
+
+  // ------------------------------------------------------------------- map
+
+  /** Create or remove the background map to match the setting. */
+  private syncMap(): void {
+    const want = this.mapWanted();
+    if (want && !this.bgMap) {
+      this.bgMap = new BackgroundMap(this.radar.mapHost, getLang(), this.mapView(this.observer(), this.headingTrue(this.observer())), {
+        onReady: () => {
+          if (this.bgMap) this.radar.setProjection(this.bgMap.projection);
+          this.lastUi = 0;
+        },
+        onError: (kind) => this.onMapError(kind),
+      });
+    } else if (!want && this.bgMap) {
+      this.bgMap.destroy();
+      this.bgMap = null;
+      this.radar.setProjection(null);
+    }
+    this.lastUi = 0;
+  }
+
+  private onMapError(kind: MapFailure): void {
+    if (kind === 'init') {
+      this.mapBroken = true;
+      this.syncMap();
+    }
+    if (!this.mapErrorShown) {
+      this.mapErrorShown = true;
+      this.toaster.show(t('msg.mapFailed'), 5000);
+    }
+  }
+
+  private mapView(obs: Observer, heading: number | null): MapView {
+    const g = this.radar.geometry;
+    return {
+      lat: obs.lat,
+      lon: obs.lon,
+      rangeM: this.s.rangeM,
+      rotationDeg: heading ?? 0,
+      w: g.w,
+      h: g.h,
+      cx: g.cx,
+      cy: g.cy,
+      radiusPx: g.r,
+    };
   }
 
   private onTap(hex: string | null): void {
@@ -368,13 +456,17 @@ export class App {
     this.visible = f === 'all' ? this.scene : this.scene.filter((it) => matchesFilter(it.tr.ac, f));
     this.highlightHex = this.resolveSelection(rangeM);
     const heading = this.headingTrue(obs);
+    // Screen rotation in 0.2° steps: a phone held still does not redraw the map every frame.
+    const rotation = heading === null ? null : Math.round(heading * 5) / 5;
+    // The map moves first, so the overlay is drawn with the same camera.
+    this.bgMap?.sync(this.mapView(obs, rotation));
     this.radar.render(
       this.visible,
       {
         lat: obs.lat,
         lon: obs.lon,
         rangeM,
-        rotationDeg: heading ?? 0,
+        rotationDeg: rotation ?? 0,
         compassOn: heading !== null,
         highlightHex: this.highlightHex,
         reducedMotion: this.reducedMotion.matches,
@@ -419,6 +511,13 @@ export class App {
     return 'loading';
   }
 
+  /** Range and ring spacing in the top-left corner. */
+  private showRange(): void {
+    const unitM = distUnitM();
+    const r = this.s.rangeM / unitM;
+    this.corners.setRange(fmtRangeValue(r), UNIT_LABEL[units().dist], fmtRange(ringStep(r) * unitM));
+  }
+
   private gpsDetail(): string {
     switch (this.gps.state) {
       case 'ok': {
@@ -448,9 +547,7 @@ export class App {
     this.topbar.setLive(live);
 
     // Corners.
-    const unitM = distUnitM();
-    const r = rangeM / unitM;
-    this.corners.setRange(fmtNum(r, r < 1 ? 1 : 0), UNIT_LABEL[units().dist], fmtRange(ringStep(r) * unitM));
+    this.showRange();
     if (this.session.loc || this.s.locMode === 'manual') {
       this.corners.setLocation(t('corner.manual'), `${obs.lat.toFixed(3)}, ${obs.lon.toFixed(3)}`, false);
     } else if (this.s.locMode === 'preset') {
@@ -488,7 +585,7 @@ export class App {
       now,
     });
 
-    this.footer.set(st.provider && st.provider !== 'demo' ? st.provider : undefined, demo);
+    this.footer.set(st.provider && st.provider !== 'demo' ? st.provider : undefined, demo, this.mapWanted());
 
     // Problems worth a banner.
     const openSettings = (): void => this.sheet.open();

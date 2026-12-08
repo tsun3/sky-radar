@@ -66,6 +66,8 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(pkg.version),
     __BUILD_DATE__: JSON.stringify(new Date().toISOString().slice(0, 10)),
   },
+  // MapLibre starts its worker as an ES module.
+  worker: { format: 'es' },
   server: { host: true, port: 5173 },
   preview: { host: true, port: 4173 },
   build: {

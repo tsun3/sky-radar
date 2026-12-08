@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { niceFloor125, next125, ringStep, ringValues, snapRange, stepRange } from '../src/radar/scale';
+import { clampRange, MAX_RANGE_M, MIN_RANGE_M, niceFloor125, next125, RANGE_STEPS, ringStep, ringValues, snapRange, stepRange } from '../src/radar/scale';
 
 describe('1-2-5 scale', () => {
   it('niceFloor125', () => {
@@ -46,5 +46,30 @@ describe('1-2-5 scale', () => {
   it('snapRange', () => {
     expect(snapRange(10.8, 'nm')).toBe(10);
     expect(snapRange(37, 'km')).toBe(50);
+  });
+
+  it('clamps any range to 1–200 km', () => {
+    expect(clampRange(500)).toBe(MIN_RANGE_M);
+    expect(clampRange(250_000)).toBe(MAX_RANGE_M);
+    expect(clampRange(37_000)).toBe(37_000);
+    expect(clampRange(Number.NaN)).toBe(20_000);
+  });
+
+  it('keeps every preset inside the limits', () => {
+    for (const v of RANGE_STEPS.km) expect(clampRange(v * 1000)).toBe(v * 1000);
+    for (const v of RANGE_STEPS.nm) expect(clampRange(v * 1852)).toBeCloseTo(v * 1852);
+  });
+
+  it('steps from a pinch-zoomed range to the neighbouring presets', () => {
+    expect(stepRange(37, 1, 'km')).toBe(50);
+    expect(stepRange(37, -1, 'km')).toBe(20);
+    expect(stepRange(0.54, 1, 'nm')).toBe(1);
+    expect(stepRange(108, -1, 'nm')).toBe(100);
+  });
+
+  it('ring values for free ranges stop inside the scope', () => {
+    expect(ringValues(37)).toEqual([10, 20, 30]);
+    expect(ringValues(4.6)).toEqual([1, 2, 3, 4]);
+    expect(ringValues(1.1)).toEqual([0.2, 0.4, 0.6, 0.8, 1]);
   });
 });

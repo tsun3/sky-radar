@@ -34,10 +34,20 @@ export function ringValues(range: number): number[] {
   return out;
 }
 
-/** Range presets for the +/- buttons, in display units. */
+/** Radar range limits (m), whatever the display unit. */
+export const MIN_RANGE_M = 1_000;
+export const MAX_RANGE_M = 200_000;
+
+/** Keep a range (m) within the supported limits. */
+export function clampRange(m: number): number {
+  if (!Number.isFinite(m)) return 20_000;
+  return Math.min(MAX_RANGE_M, Math.max(MIN_RANGE_M, m));
+}
+
+/** Range presets for the +/- buttons, in display units (all within 1–200 km). */
 export const RANGE_STEPS: Record<'km' | 'nm', number[]> = {
   km: [1, 2, 5, 10, 20, 50, 100, 200],
-  nm: [0.5, 1, 2, 5, 10, 20, 50, 100],
+  nm: [1, 2, 5, 10, 20, 50, 100],
 };
 
 /** Step the range up (+1) or down (−1) through the presets. */

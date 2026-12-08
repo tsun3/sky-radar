@@ -3,6 +3,7 @@ import { PROVIDERS } from '../data/providers';
 import { declinationDeg } from '../geo/magnetic';
 import { t, type Lang, type MsgKey } from '../i18n';
 import { fmtNum, UNIT_LABEL, units, type Units } from '../i18n/format';
+import { MAP_CREDITS } from '../map/style';
 import { PRESETS } from '../state/presets';
 import { defaultRelayUrl, INTERVAL_CHOICES, type Settings } from '../state/settings';
 import type { LocationMode, Observer, SourceSetting } from '../types';
@@ -131,6 +132,7 @@ export class SettingsSheet {
       this.source(s),
       this.interval(s),
       section('settings.demo', toggle('settings.demo', s.demo, (v) => this.host.update({ demo: v })), hint(t('settings.demoHint'))),
+      section('settings.map', toggle('settings.mapShow', s.map, (v) => this.host.update({ map: v })), hint(t('settings.mapHint'))),
       this.language(s),
       this.units(s),
       this.compass(s),
@@ -290,8 +292,9 @@ export class SettingsSheet {
 
   private credits(): HTMLElement {
     const links = el('ul', { class: 'links' });
-    for (const p of Object.values(PROVIDERS)) {
-      links.append(el('li', {}, el('a', { text: p.label, attrs: { href: p.homepage, target: '_blank', rel: 'noopener' } })));
+    const items = [...Object.values(PROVIDERS).map((p) => ({ label: p.label, href: p.homepage })), ...MAP_CREDITS];
+    for (const c of items) {
+      links.append(el('li', {}, el('a', { text: c.label, attrs: { href: c.href, target: '_blank', rel: 'noopener' } })));
     }
     return section(
       'settings.credits',

@@ -6,9 +6,9 @@ export interface ScreenPoint {
 }
 
 /**
- * Maps geographic coordinates to screen pixels for the radar.
- * Phase 1 uses an observer-centred azimuthal equidistant projection;
- * a map-backed implementation (map.project) can replace it later.
+ * Maps geographic coordinates to screen pixels for the radar: an
+ * observer-centred azimuthal equidistant projection (below), or, while the
+ * background map is shown, the map's own map.project (map/BackgroundMap.ts).
  */
 export interface Projection {
   /** Incremented whenever the mapping changes (for caches). */

@@ -19,6 +19,8 @@ export interface Settings {
   declination: boolean;
   /** Units chosen by the user; null = follow the language. */
   units: Units | null;
+  /** Background map under the radar. */
+  map: boolean;
 }
 
 const KEY = 'skyradar.settings.v1';
@@ -40,6 +42,7 @@ export function defaultSettings(): Settings {
     filter: 'all',
     declination: true,
     units: null,
+    map: true,
   };
 }
 
@@ -76,10 +79,11 @@ export function loadSettings(): Settings {
       altM: pick(m.altM, finite, d.manual.altM),
     },
     demo: pick(raw.demo, (x) => typeof x === 'boolean', d.demo),
-    rangeM: pick(raw.rangeM, (x) => finite(x) && (x as number) >= 500 && (x as number) <= 400_000, d.rangeM),
+    rangeM: pick(raw.rangeM, (x) => finite(x) && (x as number) > 0, d.rangeM),
     filter: pick(raw.filter, (x) => ['all', 'heli', 'mil', 'low', 'emg'].includes(x as string), d.filter),
     declination: pick(raw.declination, (x) => typeof x === 'boolean', d.declination),
     units: parseUnits(raw.units),
+    map: pick(raw.map, (x) => typeof x === 'boolean', d.map),
   };
 }
 

@@ -100,8 +100,16 @@ export function fmtDist(m: number, withUnit = true): string {
 export function fmtRange(m: number): string {
   const u = units().dist;
   const v = m / distUnitM(u);
-  const digits = v >= 1 ? 0 : v >= 0.1 ? 1 : 2;
+  // Ring distances are 1-2-5 multiples: keep "1.5" and "0.25" exact, whole numbers plain.
+  const whole = Math.abs(v - Math.round(v)) < 1e-6;
+  const digits = whole || v >= 100 ? 0 : v >= 1 ? 1 : 2;
   return `${fmtNum(v, digits)} ${UNIT_LABEL[u]}`;
+}
+
+/** A free (pinch-zoomed) range in display units: "37", "4.6", "0.54". */
+export function fmtRangeValue(v: number): string {
+  if (v >= 10) return fmtNum(Math.round(v));
+  return fmtNum(v, v >= 1 ? 1 : 2);
 }
 
 /** Vertical rate: m/s (1 decimal) for metric altitude, ft/min otherwise. */

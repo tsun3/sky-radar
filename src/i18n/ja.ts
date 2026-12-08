@@ -131,6 +131,9 @@ export const ja = {
   'settings.intervalSec': '{s}秒',
   'settings.demo': 'デモモード',
   'settings.demoHint': '実データを使わず、サンプルの機体を表示します。',
+  'settings.map': '地図',
+  'settings.mapShow': 'レーダーの背景に地図を表示',
+  'settings.mapHint': '地図データ（OpenFreeMap）の通信が発生します。表示範囲は2本指のピンチで1〜200 kmに変えられます。',
   'settings.language': '言語',
   'settings.compass': 'コンパス',
   'settings.declination': '磁北を真北に補正する',
@@ -141,13 +144,14 @@ export const ja = {
   'settings.unitDist': '距離',
   'settings.unitsDefault': '言語に合わせる',
   'settings.credits': 'データとクレジット',
-  'settings.creditsBody': '機体データ: adsb.fi（個人・非商用の利用に限る）、adsb.lol（ODbL）、ADS-B Exchange。ADS-B等を発信していない機体は表示されません。位置は数秒〜数十秒遅れることがあります。',
+  'settings.creditsBody': '機体データ: adsb.fi（個人・非商用の利用に限る）、adsb.lol（ODbL）、ADS-B Exchange。地図: OpenFreeMap、© OpenMapTiles、© OpenStreetMap の協力者。ADS-B等を発信していない機体は表示されません。位置は数秒〜数十秒遅れることがあります。',
   'settings.quota': '残り {n} 回',
   'settings.on': 'ON',
   'settings.off': 'OFF',
   'settings.version': 'バージョン {v}（{d}）',
 
   'footer.data': 'データ',
+  'footer.map': '地図',
   'footer.notice': 'ADS-B等を発信していない機体は表示されません',
   'footer.sample': 'サンプルデータを表示中',
 
@@ -159,6 +163,7 @@ export const ja = {
   'msg.compassUnavailable': 'この端末ではコンパスを使えません',
   'msg.rateLimited': '{p} の利用上限に達しました。しばらく別のデータ元を使います。',
   'msg.openSettings': '設定を開く',
+  'msg.mapFailed': '地図を読み込めませんでした。地図なしで表示します。',
   'a11y.scope': 'レーダー画面。機体をタップすると選択します',
 
   'preset.tokyo': '東京駅',
