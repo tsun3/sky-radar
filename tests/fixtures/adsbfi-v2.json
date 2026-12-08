@@ -1,0 +1,11 @@
+{"now": 1796660078.001
+,"aircraft":[
+{"hex":"87ad5a","type":"adsb_icao_nt","flight":"TEST    ","r":"GND","t":"GND","alt_baro":"ground","gs":8.8,"track":323.44,"squawk":"1200","emergency":"none","category":"C2","lat":35.553096,"lon":139.766328,"nic":8,"rc":186,"seen_pos":3.337,"nac_p":8,"nac_v":1,"sil":2,"sil_type":"perhour","sda":1,"mlat":[],"tisb":[],"messages":5109,"seen":3.3,"rssi":-23.3,"dst":0.692,"dir":285.5},
+{"hex":"76bd48","type":"adsb_icao","flight":"TGW804  ","r":"9V-OJH","t":"B789","desc":"BOEING 787-9 Dreamliner","alt_baro":"ground","gs":11.2,"mag_heading":222.19,"true_heading":214.30,"squawk":"3163","emergency":"none","category":"A5","lat":35.555901,"lon":139.769883,"nic":8,"rc":186,"seen_pos":0.926,"version":2,"nac_p":9,"nac_v":1,"sil":3,"sil_type":"perhour","sda":2,"alert":0,"spi":0,"mlat":[],"tisb":[],"messages":51776,"seen":0.9,"rssi":-12.4,"dst":0.607,"dir":305.6},
+{"hex":"87ada2","type":"adsb_icao_nt","flight":"TEST    ","r":"GND","t":"GND","alt_baro":"ground","gs":8.2,"track":306.56,"squawk":"1200","emergency":"none","category":"C2","lat":35.566142,"lon":139.779140,"nic":8,"rc":186,"seen_pos":0.683,"nac_p":8,"nac_v":1,"sil":2,"sil_type":"perhour","sda":1,"mlat":[],"tisb":[],"messages":752,"seen":0.7,"rssi":-22.6,"dst":0.971,"dir":357.5},
+{"hex":"888143","type":"adsb_icao","flight":"VJC820  ","r":"VN-A646","t":"A21N","desc":"AIRBUS A-321neo","alt_baro":"ground","gs":15.5,"true_heading":239.06,"squawk":"3151","emergency":"none","category":"A3","lat":35.562733,"lon":139.780197,"nic":8,"rc":186,"seen_pos":0.001,"version":2,"nac_p":9,"nac_v":1,"sil":3,"sil_type":"perhour","sda":2,"alert":0,"spi":0,"mlat":[],"tisb":[],"messages":52953,"seen":0.0,"rssi":-2.1,"dst":0.765,"dir":0.7},
+{"hex":"750525","type":"adsb_icao","flight":"XAX523  ","r":"9M-XXJ","t":"A333","desc":"AIRBUS A-330-300","alt_baro":"ground","gs":15.5,"true_heading":151.88,"squawk":"3604","category":"A5","lat":35.535418,"lon":139.801405,"nic":8,"rc":186,"seen_pos":0.271,"version":2,"nac_p":9,"nac_v":1,"sil":3,"sil_type":"perhour","sda":2,"alert":0,"spi":0,"mlat":[],"tisb":[],"messages":751,"seen":0.3,"rssi":-22.1,"dst":1.363,"dir":129.9}
+]
+,"resultCount": 5
+,"ptime": 0.007
+}

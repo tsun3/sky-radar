@@ -1,0 +1,14 @@
+{"ac":[
+{"hex":"87ad5a","type":"adsb_icao_nt","flight":"TEST    ","alt_baro":"ground","gs":9.8,"track":194.06,"squawk":"1200","emergency":"none","category":"C2","lat":35.552387,"lon":139.764791,"nic":8,"rc":186,"seen_pos":5.425,"nac_p":8,"nac_v":1,"sil":2,"sil_type":"perhour","sda":1,"mlat":[],"tisb":[],"messages":6119,"seen":5.4,"rssi":-22.0,"dst":0.755,"dir":280.9},
+{"hex":"76bd48","type":"adsb_icao","flight":"TGW804  ","r":"9V-OJH","t":"B789","alt_baro":"ground","gs":16.5,"mag_heading":157.50,"true_heading":149.61,"squawk":"3163","emergency":"none","category":"A5","lat":35.550911,"lon":139.771686,"nic":8,"rc":186,"seen_pos":0.608,"version":2,"nac_p":9,"nac_v":1,"sil":3,"sil_type":"perhour","sda":2,"alert":0,"spi":0,"mlat":[],"tisb":[],"messages":34502,"seen":0.6,"rssi":-8.4,"dst":0.409,"dir":277.7},
+{"hex":"885103","type":"adsb_icao","flight":"THA661  ","r":"HS-THC","t":"A359","alt_baro":"ground","gs":0.0,"true_heading":236.25,"squawk":"3712","emergency":"none","category":"A5","lat":35.541939,"lon":139.772358,"nic":8,"rc":186,"seen_pos":1.002,"version":2,"nac_p":8,"nac_v":2,"sil":3,"sil_type":"perhour","sda":2,"alert":0,"spi":0,"mlat":[],"tisb":[],"messages":37,"seen":1.0,"rssi":-12.0,"dst":0.611,"dir":217.6},
+{"hex":"888143","type":"adsb_icao","flight":"VJC820  ","r":"VN-A646","t":"A21N","alt_baro":"ground","gs":8.2,"true_heading":239.06,"squawk":"3151","emergency":"none","category":"A3","lat":35.559311,"lon":139.772987,"nic":8,"rc":186,"seen_pos":0.000,"version":2,"nac_p":9,"nac_v":1,"sil":3,"sil_type":"perhour","sda":2,"alert":0,"spi":0,"mlat":[],"tisb":[],"messages":33098,"seen":0.0,"rssi":-12.2,"dst":0.656,"dir":328.6},
+{"hex":"87ada2","type":"adsb_icao_nt","flight":"TEST    ","alt_baro":"ground","gs":8.2,"track":306.56,"squawk":"1200","emergency":"none","category":"C2","lat":35.568317,"lon":139.775362,"nic":8,"rc":186,"seen_pos":0.000,"nac_p":8,"nac_v":1,"sil":2,"sil_type":"perhour","sda":1,"mlat":[],"tisb":[],"messages":1017,"seen":0.0,"rssi":-16.1,"dst":1.123,"dir":348.4},
+{"hex":"750525","type":"adsb_icao","flight":"XAX523  ","r":"9M-XXJ","t":"A333","alt_baro":"ground","gs":18.5,"true_heading":222.19,"squawk":"3604","emergency":"none","category":"A5","lat":35.528400,"lon":139.803915,"nic":8,"rc":186,"seen_pos":0.205,"version":2,"nac_p":9,"nac_v":1,"sil":3,"sil_type":"perhour","sda":2,"alert":0,"spi":0,"mlat":[],"tisb":[],"messages":1243,"seen":0.2,"rssi":-2.7,"dst":1.745,"dir":138.0}
+]
+,"msg": "No error"
+,"now": 1796660177000
+,"total": 6
+,"ctime": 1796660177000
+,"ptime": 0
+}

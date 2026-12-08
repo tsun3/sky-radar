@@ -1,0 +1,639 @@
+import { colorRole, shapeKind, type ColorRole, type ShapeKind } from '../data/classify';
+import { pointsSince, type Track } from '../data/tracks';
+import { destination, FT_TO_M, KT_TO_MS, toRad } from '../geo/geo';
+import { AzimuthalProjection } from '../geo/projection';
+import { cardinals, t } from '../i18n';
+import { distUnitM, fmtAltTag, fmtRange, fmtSpeedTag, units } from '../i18n/format';
+import type { Aircraft } from '../types';
+import { maxLabelsForRange, placeLabels, type LabelRequest, type Rect } from './labels';
+import { ringValues } from './scale';
+import type { SceneItem } from './scene';
+import { categoryScale, drawSymbol } from './symbols';
+
+export const COLORS: Record<ColorRole, string> = {
+  normal: '#36e2ff',
+  heli: '#ffb020',
+  mil: '#ff5c7a',
+  emg: '#ff3347',
+  ground: '#6aa7b8',
+};
+
+const FONT = '"Chakra Petch", "Noto Sans JP", system-ui, sans-serif';
+/** Trail length shown on the scope. */
+const TRAIL_MS = 90_000;
+/** Speed vector: position after this many seconds… */
+const VECTOR_S = 30;
+/** …capped to this length. */
+const VECTOR_MAX_PX = 46;
+/** Space kept free beside the scope for the altitude tape and corner instruments. */
+const MARGIN_X = 30;
+const MARGIN_Y = 50;
+
+export interface RenderState {
+  lat: number;
+  lon: number;
+  rangeM: number;
+  /** Bearing at the top of the screen (heading when the compass is on). */
+  rotationDeg: number;
+  compassOn: boolean;
+  /** Aircraft highlighted (locked or nearest). */
+  highlightHex: string | null;
+  reducedMotion: boolean;
+}
+
+export interface Geometry {
+  w: number;
+  h: number;
+  cx: number;
+  cy: number;
+  r: number;
+}
+
+interface Drawn {
+  it: SceneItem;
+  ac: Aircraft;
+  x: number;
+  y: number;
+  role: ColorRole;
+  shape: ShapeKind;
+  color: string;
+}
+
+interface TrailCache {
+  v: number;
+  n: number;
+  t0: number;
+  xy: number[];
+}
+
+export class RadarView {
+  readonly root: HTMLDivElement;
+  readonly overlay: HTMLDivElement;
+  readonly proj = new AzimuthalProjection();
+  geometry: Geometry = { w: 0, h: 0, cx: 0, cy: 0, r: 1 };
+
+  private readonly bg: HTMLCanvasElement;
+  private readonly fg: HTMLCanvasElement;
+  private readonly bgCtx: CanvasRenderingContext2D;
+  private readonly fgCtx: CanvasRenderingContext2D;
+  private readonly sweep: HTMLDivElement;
+  private dpr = 1;
+  private staticKey = '';
+  private readonly textWidth = new Map<string, number>();
+  private readonly trailCache = new WeakMap<Track, TrailCache>();
+  private drawn: Array<{ hex: string; x: number; y: number }> = [];
+  /** Text on the static layer that data tags should not cover. */
+  private staticText: { hard: Rect[]; soft: Rect[] } = { hard: [], soft: [] };
+  private down: { x: number; y: number; t: number; id: number } | null = null;
+
+  constructor(
+    parent: HTMLElement,
+    private readonly onTap: (hex: string | null) => void,
+  ) {
+    this.root = document.createElement('div');
+    this.root.className = 'stage';
+    this.bg = document.createElement('canvas');
+    this.fg = document.createElement('canvas');
+    this.sweep = document.createElement('div');
+    this.sweep.className = 'sweep';
+    const vignette = document.createElement('div');
+    vignette.className = 'vignette';
+    this.overlay = document.createElement('div');
+    this.overlay.className = 'stage-overlay';
+    this.root.append(this.bg, this.sweep, this.fg, vignette, this.overlay);
+    parent.append(this.root);
+    this.bgCtx = this.bg.getContext('2d')!;
+    this.fgCtx = this.fg.getContext('2d')!;
+
+    new ResizeObserver(() => this.resize()).observe(this.root);
+    this.fg.addEventListener('pointerdown', this.onPointerDown);
+    this.fg.addEventListener('pointerup', this.onPointerUp);
+    this.fg.addEventListener('pointercancel', () => (this.down = null));
+    this.resize();
+  }
+
+  /** Force the static layer (rings, ticks, labels) to be redrawn. */
+  invalidate(): void {
+    this.staticKey = '';
+    this.textWidth.clear();
+  }
+
+  private resize(): void {
+    const rect = this.root.getBoundingClientRect();
+    const w = Math.round(rect.width);
+    const h = Math.round(rect.height);
+    this.dpr = Math.min(3, window.devicePixelRatio || 1);
+    for (const c of [this.bg, this.fg]) {
+      c.width = Math.max(1, Math.round(w * this.dpr));
+      c.height = Math.max(1, Math.round(h * this.dpr));
+      c.style.width = `${w}px`;
+      c.style.height = `${h}px`;
+    }
+    const r = Math.max(40, Math.floor(Math.min((w - 2 * MARGIN_X) / 2, (h - 2 * MARGIN_Y) / 2)));
+    this.geometry = { w, h, cx: w / 2, cy: h / 2, r };
+    const s = this.sweep.style;
+    s.left = `${w / 2 - r}px`;
+    s.top = `${h / 2 - r}px`;
+    s.width = `${2 * r}px`;
+    s.height = `${2 * r}px`;
+    this.staticKey = '';
+  }
+
+  render(scene: readonly SceneItem[], st: RenderState, now: number): void {
+    const g = this.geometry;
+    if (g.w < 10 || g.h < 10) return;
+    this.proj.update({
+      lat0: st.lat,
+      lon0: st.lon,
+      cx: g.cx,
+      cy: g.cy,
+      radiusPx: g.r,
+      rangeM: st.rangeM,
+      rotationDeg: st.rotationDeg,
+    });
+    const key = [g.w, g.h, this.dpr, st.rangeM, st.rotationDeg.toFixed(1), st.compassOn, units().dist, cardinals().join('')].join('|');
+    if (key !== this.staticKey) {
+      this.drawStatic(st);
+      this.staticKey = key;
+    }
+    this.drawDynamic(scene, st, now);
+  }
+
+  // ---------------------------------------------------------------- static
+
+  private drawStatic(st: RenderState): void {
+    const ctx = this.bgCtx;
+    const { w, h, cx, cy, r } = this.geometry;
+    const rot = st.rotationDeg;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    // Scope disc.
+    const disc = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    disc.addColorStop(0, 'rgba(54,226,255,0.075)');
+    disc.addColorStop(0.75, 'rgba(54,226,255,0.03)');
+    disc.addColorStop(1, 'rgba(54,226,255,0.07)');
+    ctx.fillStyle = disc;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Heading fan (compass on: the facing direction is always up).
+    if (st.compassOn) {
+      const spread = toRad(24);
+      const fan = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      fan.addColorStop(0, 'rgba(54,226,255,0.32)');
+      fan.addColorStop(1, 'rgba(54,226,255,0.02)');
+      ctx.fillStyle = fan;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, r, -Math.PI / 2 - spread, -Math.PI / 2 + spread);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(54,226,255,0.45)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // Range rings.
+    const unitM = distUnitM();
+    const pxPerM = r / st.rangeM;
+    const rings = ringValues(st.rangeM / unitM);
+    ctx.lineWidth = 1;
+    for (const v of rings) {
+      const rr = v * unitM * pxPerM;
+      if (rr > r - 1) continue;
+      ctx.strokeStyle = 'rgba(54,226,255,0.2)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(54,226,255,0.6)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Cross hairs along N–S and E–W.
+    ctx.save();
+    ctx.setLineDash([2, 5]);
+    ctx.strokeStyle = 'rgba(54,226,255,0.16)';
+    ctx.lineWidth = 1;
+    for (const d of [0, 90]) {
+      const a = toRad(d - rot);
+      const dx = Math.sin(a) * r;
+      const dy = Math.cos(a) * r;
+      ctx.beginPath();
+      ctx.moveTo(cx - dx, cy + dy);
+      ctx.lineTo(cx + dx, cy - dy);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Ticks every 5°, bold every 30°.
+    for (let d = 0; d < 360; d += 5) {
+      const a = toRad(d - rot);
+      const major = d % 30 === 0;
+      const len = d % 90 === 0 ? 12 : major ? 8 : 4;
+      const s = Math.sin(a);
+      const c = Math.cos(a);
+      ctx.strokeStyle = major ? 'rgba(54,226,255,0.9)' : 'rgba(54,226,255,0.42)';
+      ctx.lineWidth = major ? 1.6 : 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + s * r, cy - c * r);
+      ctx.lineTo(cx + s * (r - len), cy - c * (r - len));
+      ctx.stroke();
+    }
+
+    // Bearing numbers and cardinal letters.
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const card = cardinals();
+    const hard: Rect[] = [];
+    const soft: Rect[] = [];
+    for (let d = 0; d < 360; d += 30) {
+      const a = toRad(d - rot);
+      const rr = r - 22;
+      const x = cx + Math.sin(a) * rr;
+      const y = cy - Math.cos(a) * rr;
+      if (d % 90 === 0) {
+        ctx.font = `700 13px ${FONT}`;
+        ctx.fillStyle = d === 0 ? '#36e2ff' : 'rgba(216,246,255,0.85)';
+        ctx.fillText(card[d / 90], x, y);
+        hard.push({ x: x - 8, y: y - 9, w: 16, h: 18 });
+      } else {
+        ctx.font = `500 9px ${FONT}`;
+        ctx.fillStyle = 'rgba(54,226,255,0.6)';
+        const label = String(d).padStart(3, '0');
+        ctx.fillText(label, x, y);
+        const tw = ctx.measureText(label).width;
+        soft.push({ x: x - tw / 2 - 2, y: y - 6, w: tw + 4, h: 12 });
+      }
+    }
+
+    // Ring labels on the 45° diagonal (upper right of the screen).
+    ctx.font = `600 10px ${FONT}`;
+    for (const v of rings) {
+      const rr = Math.min(v * unitM * pxPerM, r);
+      const x = cx + rr * Math.SQRT1_2;
+      const y = cy - rr * Math.SQRT1_2;
+      const label = fmtRange(v * unitM);
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(6,9,13,0.8)';
+      ctx.fillRect(x - tw / 2 - 3, y - 7, tw + 6, 14);
+      ctx.fillStyle = 'rgba(54,226,255,0.85)';
+      ctx.fillText(label, x, y + 0.5);
+      soft.push({ x: x - tw / 2 - 3, y: y - 7, w: tw + 6, h: 14 });
+    }
+    this.staticText = { hard, soft };
+
+    // Observer.
+    ctx.strokeStyle = 'rgba(216,246,255,0.9)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 7, cy);
+    ctx.lineTo(cx - 3, cy);
+    ctx.moveTo(cx + 3, cy);
+    ctx.lineTo(cx + 7, cy);
+    ctx.moveTo(cx, cy - 7);
+    ctx.lineTo(cx, cy - 3);
+    ctx.moveTo(cx, cy + 3);
+    ctx.lineTo(cx, cy + 7);
+    ctx.stroke();
+    ctx.fillStyle = '#d8f6ff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // --------------------------------------------------------------- dynamic
+
+  private drawDynamic(scene: readonly SceneItem[], st: RenderState, now: number): void {
+    const ctx = this.fgCtx;
+    const { w, h, cx, cy, r } = this.geometry;
+    const p = this.proj;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const blinkOn = st.reducedMotion || now % 1000 < 600;
+
+    const items: Drawn[] = [];
+    for (const it of scene) {
+      if (it.distM > st.rangeM * 1.04) continue;
+      const s = p.polar(it.distM, it.brgDeg);
+      const ac = it.tr.ac;
+      const role = colorRole(ac);
+      items.push({ it, ac, x: s.x, y: s.y, role, shape: shapeKind(ac), color: COLORS[role] });
+    }
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 0.5, 0, Math.PI * 2);
+    ctx.clip();
+
+    for (const d of items) this.drawTrail(ctx, d, now);
+
+    // Speed vectors (position in 30 s, capped).
+    ctx.lineWidth = 1;
+    for (const d of items) {
+      const ac = d.ac;
+      if (ac.onGround || ac.gsKt === undefined || ac.trackDeg === undefined || ac.gsKt < 1) continue;
+      const end = destination(d.it.lat, d.it.lon, ac.trackDeg, ac.gsKt * KT_TO_MS * VECTOR_S);
+      const e = p.project(end.lat, end.lon);
+      let dx = e.x - d.x;
+      let dy = e.y - d.y;
+      const len = Math.hypot(dx, dy);
+      if (len > VECTOR_MAX_PX) {
+        dx *= VECTOR_MAX_PX / len;
+        dy *= VECTOR_MAX_PX / len;
+      }
+      ctx.globalAlpha = 0.6;
+      ctx.strokeStyle = d.color;
+      ctx.beginPath();
+      ctx.moveTo(d.x, d.y);
+      ctx.lineTo(d.x + dx, d.y + dy);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    const sel = st.highlightHex ? items.find((d) => d.ac.hex === st.highlightHex) : undefined;
+    if (sel) {
+      // Bearing line from the observer.
+      ctx.save();
+      ctx.setLineDash([3, 4]);
+      ctx.strokeStyle = 'rgba(216,246,255,0.5)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(sel.x, sel.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    this.drawn = [];
+    for (const d of items) {
+      const ac = d.ac;
+      const heading = ac.trackDeg ?? ac.trueHeadingDeg ?? 0;
+      let alpha = ac.onGround ? 0.65 : 1;
+      if (d.role === 'emg') {
+        if (!blinkOn) alpha = 0.3;
+        ctx.strokeStyle = COLORS.emg;
+        ctx.globalAlpha = blinkOn ? 0.8 : 0.25;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, 11, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      drawSymbol(
+        ctx,
+        d.shape,
+        d.x,
+        d.y,
+        heading - st.rotationDeg,
+        { color: d.color, alpha, scale: categoryScale(ac.category) * (ac.onGround ? 0.8 : 1) },
+        now,
+        !st.reducedMotion,
+      );
+      this.drawn.push({ hex: ac.hex, x: d.x, y: d.y });
+    }
+
+    if (sel) this.drawSelection(ctx, sel, now, st.reducedMotion);
+    this.drawLabels(ctx, items, sel, st);
+    ctx.restore();
+
+    this.drawAltTape(ctx, items, sel);
+  }
+
+  private drawTrail(ctx: CanvasRenderingContext2D, d: Drawn, now: number): void {
+    const tr = d.it.tr;
+    const pts = pointsSince(tr, now - TRAIL_MS);
+    if (pts.length === 0) return;
+    let cache = this.trailCache.get(tr);
+    if (!cache || cache.v !== this.proj.version || cache.n !== pts.length || cache.t0 !== pts[0].t) {
+      const xy: number[] = [];
+      for (const pt of pts) {
+        const s = this.proj.project(pt.lat, pt.lon);
+        xy.push(s.x, s.y);
+      }
+      cache = { v: this.proj.version, n: pts.length, t0: pts[0].t, xy };
+      this.trailCache.set(tr, cache);
+    }
+    ctx.fillStyle = d.color;
+    for (let i = 0; i < pts.length; i++) {
+      const age = (now - pts[i].t) / TRAIL_MS;
+      const a = 0.7 * (1 - age);
+      if (a < 0.04) continue;
+      ctx.globalAlpha = a;
+      ctx.fillRect(cache.xy[2 * i] - 1.1, cache.xy[2 * i + 1] - 1.1, 2.2, 2.2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawSelection(ctx: CanvasRenderingContext2D, d: Drawn, now: number, reduced: boolean): void {
+    const s = 14;
+    const l = 5;
+    ctx.strokeStyle = '#e8fbff';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (const [sx, sy] of [
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1],
+    ] as const) {
+      const x = d.x + sx * s;
+      const y = d.y + sy * s;
+      ctx.moveTo(x - sx * l, y);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x, y - sy * l);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = d.color;
+    if (reduced) {
+      ctx.globalAlpha = 0.45;
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, 18, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      for (const offset of [0, 0.5]) {
+        const phase = ((now / 1700 + offset) % 1 + 1) % 1;
+        ctx.globalAlpha = 0.7 * (1 - phase);
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, 9 + phase * 24, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private measure(text: string, font: string): number {
+    const key = `${font}|${text}`;
+    let wv = this.textWidth.get(key);
+    if (wv === undefined) {
+      this.fgCtx.font = font;
+      wv = this.fgCtx.measureText(text).width;
+      if (this.textWidth.size > 4000) this.textWidth.clear();
+      this.textWidth.set(key, wv);
+    }
+    return wv;
+  }
+
+  private drawLabels(ctx: CanvasRenderingContext2D, items: Drawn[], sel: Drawn | undefined, st: RenderState): void {
+    const f1 = `600 11px ${FONT}`;
+    const f2 = `500 10px ${FONT}`;
+    const ordered: Drawn[] = [];
+    if (sel) ordered.push(sel);
+    for (const d of items) if (d !== sel && d.role === 'emg') ordered.push(d);
+    for (const d of items) if (d !== sel && d.role !== 'emg') ordered.push(d);
+
+    const texts = new Map<string, { l1: string; l2: string; d: Drawn }>();
+    const reqs: LabelRequest[] = [];
+    for (const d of ordered) {
+      const l1 = d.ac.flight ?? d.ac.reg ?? d.ac.hex.toUpperCase();
+      const l2 = tagLine2(d.ac);
+      const w = Math.max(this.measure(l1, f1), this.measure(l2, f2)) + 7;
+      texts.set(d.ac.hex, { l1, l2, d });
+      reqs.push({ id: d.ac.hex, x: d.x, y: d.y, w, h: 27 });
+    }
+    const symbols = items.map((d) => ({ id: d.ac.hex, x: d.x, y: d.y, w: 0, h: 0 }));
+    const placed = placeLabels(reqs, symbols, this.geometry, maxLabelsForRange(st.rangeM / 1000), this.staticText, sel !== undefined);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (const pl of placed) {
+      const tx = texts.get(pl.id);
+      if (!tx) continue;
+      const d = tx.d;
+      const isSel = d === sel;
+      // Leader line.
+      const ux = pl.ax - d.x;
+      const uy = pl.ay - d.y;
+      const ul = Math.hypot(ux, uy) || 1;
+      ctx.strokeStyle = d.color;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(d.x + (ux / ul) * 7, d.y + (uy / ul) * 7);
+      ctx.lineTo(pl.ax, pl.ay);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = isSel ? 'rgba(10,30,38,0.92)' : 'rgba(6,9,13,0.8)';
+      ctx.fillRect(pl.x, pl.y, pl.w, pl.h);
+      if (isSel) {
+        ctx.strokeStyle = 'rgba(54,226,255,0.6)';
+        ctx.strokeRect(pl.x + 0.5, pl.y + 0.5, pl.w - 1, pl.h - 1);
+      }
+      ctx.font = f1;
+      ctx.fillStyle = isSel ? '#ffffff' : d.role === 'normal' ? '#bff4ff' : d.color;
+      ctx.fillText(tx.l1, pl.x + 3.5, pl.y + 8);
+      ctx.font = f2;
+      ctx.fillStyle = 'rgba(216,246,255,0.72)';
+      ctx.fillText(tx.l2, pl.x + 3.5, pl.y + 20);
+    }
+  }
+
+  /** Vertical altitude tape (0–12,000 m or 0–40,000 ft) left of the scope. */
+  private drawAltTape(ctx: CanvasRenderingContext2D, items: Drawn[], sel: Drawn | undefined): void {
+    const { cy, r } = this.geometry;
+    const top = cy - r + 6;
+    const bottom = cy + r - 6;
+    const x = 11;
+    const metric = units().alt === 'm';
+    const maxFt = metric ? 12_000 / FT_TO_M : 40_000;
+    const stepFt = metric ? 2000 / FT_TO_M : 10_000;
+    const yOf = (ft: number): number => bottom - Math.min(1, Math.max(0, ft / maxFt)) * (bottom - top);
+
+    ctx.strokeStyle = 'rgba(54,226,255,0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, top);
+    ctx.lineTo(x, bottom);
+    ctx.stroke();
+    ctx.font = `500 8.5px ${FONT}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const n = Math.round(maxFt / stepFt);
+    for (let i = 0; i <= n; i++) {
+      const y = yOf(i * stepFt);
+      ctx.strokeStyle = 'rgba(54,226,255,0.5)';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 4, y);
+      ctx.stroke();
+      const v = String(metric ? i * 2 : i * 10);
+      ctx.fillStyle = 'rgba(127,163,176,0.75)';
+      // The top label carries the unit ("12 km" / "40 kft").
+      ctx.fillText(i === n ? `${v} ${metric ? 'km' : 'kft'}` : v, x + 6, y);
+    }
+
+    for (const d of items) {
+      const ac = d.ac;
+      if (ac.altFt === undefined && !ac.onGround) continue;
+      if (d === sel) continue;
+      const y = yOf(ac.onGround ? 0 : (ac.altFt ?? 0));
+      ctx.fillStyle = d.color;
+      ctx.globalAlpha = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(x - 6, y - 2.5);
+      ctx.lineTo(x - 1, y);
+      ctx.lineTo(x - 6, y + 2.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    if (sel && (sel.ac.altFt !== undefined || sel.ac.onGround)) {
+      const y = yOf(sel.ac.onGround ? 0 : (sel.ac.altFt ?? 0));
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(x - 9, y - 4.5);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x - 9, y + 4.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(232,251,255,0.6)';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 14, y);
+      ctx.stroke();
+    }
+  }
+
+  // ----------------------------------------------------------------- input
+
+  private onPointerDown = (e: PointerEvent): void => {
+    this.down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
+  };
+
+  private onPointerUp = (e: PointerEvent): void => {
+    const down = this.down;
+    this.down = null;
+    if (!down || down.id !== e.pointerId) return;
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12 || performance.now() - down.t > 700) return;
+    const rect = this.root.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    let best: string | null = null;
+    let bestD = 26;
+    for (const d of this.drawn) {
+      const dd = Math.hypot(d.x - x, d.y - y);
+      if (dd < bestD) {
+        bestD = dd;
+        best = d.hex;
+      }
+    }
+    const { cx, cy, r } = this.geometry;
+    if (best) this.onTap(best);
+    else if (Math.hypot(x - cx, y - cy) <= r) this.onTap(null);
+  };
+}
+
+/** Second line of a data tag: altitude + climb/descent arrow + ground speed. */
+export function tagLine2(ac: Aircraft): string {
+  const spd = ac.gsKt !== undefined ? fmtSpeedTag(ac.gsKt) : '';
+  if (ac.onGround) return `${t('tag.ground')} ${spd}`.trim();
+  const alt = ac.altFt !== undefined ? fmtAltTag(ac.altFt) : '—';
+  const vr = ac.vRateFpm;
+  const arrow = vr === undefined ? '' : vr > 300 ? '▲' : vr < -300 ? '▼' : '';
+  return `${alt}${arrow} ${spd}`.trim();
+}

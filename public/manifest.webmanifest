@@ -1,0 +1,17 @@
+{
+  "name": "上空レーダー Sky Radar",
+  "short_name": "上空レーダー",
+  "description": "上空・周辺を飛ぶ航空機の方角と見上げ角が分かるレーダー",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#06090d",
+  "theme_color": "#06090d",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

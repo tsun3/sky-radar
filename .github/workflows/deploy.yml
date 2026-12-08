@@ -1,0 +1,79 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Type check and test
+        run: |
+          npm run typecheck
+          npm test
+
+      # Deploys worker/ to Cloudflare when the CLOUDFLARE_API_TOKEN and
+      # CLOUDFLARE_ACCOUNT_ID secrets exist; otherwise this step does nothing.
+      - name: Deploy relay (Cloudflare Worker)
+        id: relay
+        shell: bash
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ADSBLOL_API_KEY: ${{ secrets.ADSBLOL_API_KEY }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::Cloudflare secrets are not set, so the relay was not deployed."
+            exit 0
+          fi
+          npx --yes wrangler@4 deploy 2>&1 | tee deploy.log
+          url=$(grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' deploy.log | head -n 1 || true)
+          if [ -n "$ADSBLOL_API_KEY" ]; then
+            printf '%s' "$ADSBLOL_API_KEY" | npx --yes wrangler@4 secret put ADSBLOL_API_KEY
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "::notice::Relay URL: ${url:-unknown}"
+
+      - name: Build
+        env:
+          # A repository variable RELAY_URL takes precedence over the deployed Worker.
+          VITE_RELAY_URL: ${{ vars.RELAY_URL || steps.relay.outputs.url }}
+        run: npm run build
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
