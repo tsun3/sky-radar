@@ -14,6 +14,11 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+env:
+  # The relay on Vercel (README, step 2). adsb.fi refuses the Cloudflare Worker,
+  # so this is the default; a repository variable RELAY_URL overrides it.
+  VERCEL_RELAY_URL: https://sky-radar-pi.vercel.app
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -58,9 +63,11 @@ jobs:
 
       - name: Build
         env:
-          # A repository variable RELAY_URL takes precedence over the deployed Worker.
-          VITE_RELAY_URL: ${{ vars.RELAY_URL || steps.relay.outputs.url }}
-        run: npm run build
+          # Repository variable RELAY_URL, else the relay on Vercel, else the Worker deployed above.
+          VITE_RELAY_URL: ${{ vars.RELAY_URL || env.VERCEL_RELAY_URL || steps.relay.outputs.url }}
+        run: |
+          echo "::notice::App relay: $VITE_RELAY_URL"
+          npm run build
 
       - uses: actions/configure-pages@v6
 

@@ -156,7 +156,7 @@ adsb.fi と adsb.lol の API は、ブラウザからの直接呼び出し（COR
 
 | 置き場所 | adsb.fi | adsb.lol | 用途 |
 | --- | --- | --- | --- |
-| **Vercel**（Node.js 関数、東京リージョン） | ○ | ○ | **公開用（おすすめ）** |
+| **Vercel**（Node.js 関数、東京リージョン） | ○ | ○ | **公開用（おすすめ）**。公開版は `https://sky-radar-pi.vercel.app` を使います |
 | Cloudflare Workers | ×（拒否される） | ○ | adsb.lol だけでよい場合 |
 | Vite の開発サーバー（`/relay`） | ○ | ○ | 開発用 |
 
@@ -238,8 +238,9 @@ HTTPS プロキシが必要なネットワークでは、`NODE_USE_ENV_PROXY=1 n
 3. 設定は変えずに **Deploy** を押します。ビルド方法は `vercel.json` に書いてあります（Framework Preset は「Other」のままで構いません）。
 4. **Continue to Dashboard** で開くプロジェクトのページの **Domains** に表示される URL（例：`https://sky-radar-xxxx.vercel.app`）を控えます。末尾に `/health` を付けて開き、`{"ok":true,…}` が出ることを確かめます。
    デプロイごとの長い URL（`sky-radar-<ランダムな文字>-<アカウント名>.vercel.app`）は Vercel へのログインが必要なため、アプリからは使えません。
-5. GitHub の **Settings → Secrets and variables → Actions → Variables** タブで **New repository variable** を押し、名前 `RELAY_URL`、値に手順 4 の URL（`/health` と末尾の `/` は付けない）を登録します。
-6. 「3. デプロイする」の手順で公開し直すと、アプリがこの中継を使います。
+5. `.github/workflows/deploy.yml` の `VERCEL_RELAY_URL` を手順 4 の URL（`/health` と末尾の `/` は付けない）に書き換えて、`main` に push します。このリポジトリでは `https://sky-radar-pi.vercel.app` を設定済みです。
+   ファイルを変える代わりに、GitHub の **Settings → Secrets and variables → Actions → Variables** でリポジトリ変数 `RELAY_URL` に登録しても構いません（こちらが優先されます）。
+6. push すると自動で公開し直され、アプリがこの中継を使います（リポジトリ変数を使った場合は、「3. デプロイする」の手順で公開し直します）。
 
 - すぐに試すだけなら、アプリの **設定 → データ元 → 中継URL** に手順 4 の URL を入れて **保存** しても使えます（その端末だけ）。
 - 任意：adsb.lol の API キーがある場合は、Vercel のプロジェクトの **Settings → Environment Variables** に `ADSBLOL_API_KEY` を登録し、**Deployments** から再デプロイします。キーはブラウザには送られません。
@@ -268,7 +269,7 @@ Vercel を使う場合、この手順は不要です。
 
 1. 型チェックとテスト
 2. Cloudflare Workers への中継のデプロイ（Cloudflare のシークレットがある場合のみ）
-3. 中継の URL を埋め込んでビルド（`VITE_RELAY_URL`）。リポジトリ変数 `RELAY_URL` があればそれを、なければ手順 2 の Worker の URL を使います
+3. 中継の URL を埋め込んでビルド（`VITE_RELAY_URL`）。リポジトリ変数 `RELAY_URL`、`deploy.yml` の `VERCEL_RELAY_URL`、手順 2' の Worker の URL のうち、最初にあるものを使います
 4. GitHub Pages へ公開 → **https://tsun3.github.io/sky-radar/**
 
 中継を手動でデプロイした場合（`cd worker && npx wrangler deploy`）や、別の場所に置いた場合も、`RELAY_URL` に登録すればその URL が使われます。
