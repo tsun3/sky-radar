@@ -67,6 +67,13 @@ export function fmtAlt(ft: number | undefined, withUnit = true): string {
   return withUnit ? `${fmtNum(v)} ${UNIT_LABEL[u]}` : fmtNum(v);
 }
 
+/** Field elevation, unrounded: "35 ft", "11 m". */
+export function fmtElev(ft: number): string {
+  const u = units().alt;
+  const v = u === 'm' ? Math.round(ft * FT_TO_M) : Math.round(ft);
+  return `${fmtNum(v)} ${UNIT_LABEL[u]}`;
+}
+
 /** Compact altitude for radar tags, e.g. "3250m" / "10650ft". */
 export function fmtAltTag(ft: number): string {
   const u = units().alt;

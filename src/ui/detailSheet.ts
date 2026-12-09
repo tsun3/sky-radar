@@ -1,4 +1,6 @@
-import { colorRole, isEmergency, isHeli, isLow, isMil } from '../data/classify';
+import { colorRole, isEmergency, isHeli, isLow } from '../data/classify';
+import { airlineLabel, callsignOf, operatorBadge, routeLong } from '../data/identity';
+import { routeAirportCode, routeAirportName, type FlightRoute, type RouteAirport } from '../data/routes';
 import { typeName } from '../data/typeNames';
 import { haversine, initialBearing } from '../geo/geo';
 import { compass16, t, type MsgKey } from '../i18n';
@@ -21,10 +23,15 @@ export interface DetailData {
   lat: number;
   lon: number;
   obs: Observer;
+  /** Departure and arrival (estimated), when known. */
+  route: FlightRoute | null;
 }
 
 type KeyId = 'alt' | 'gs' | 'dist' | 'brg';
-type MoreId = 'flight' | 'reg' | 'type' | 'vs' | 'sqk' | 'src' | 'trk' | 'hex';
+type MoreId = 'flight' | 'airline' | 'reg' | 'type' | 'op' | 'from' | 'to' | 'remain' | 'vs' | 'sqk' | 'src' | 'trk' | 'hex';
+
+/** Rows left out when they have nothing to say (no airline, no operator, no route). */
+const OPTIONAL: ReadonlySet<MoreId> = new Set(['airline', 'op', 'from', 'to', 'remain']);
 
 const KEYS: Array<[KeyId, MsgKey]> = [
   ['alt', 'detail.alt'],
@@ -35,8 +42,13 @@ const KEYS: Array<[KeyId, MsgKey]> = [
 
 const MORE: Array<[MoreId, MsgKey]> = [
   ['flight', 'detail.flight'],
+  ['airline', 'detail.airline'],
   ['reg', 'detail.reg'],
   ['type', 'detail.type'],
+  ['op', 'detail.operator'],
+  ['from', 'detail.from'],
+  ['to', 'detail.to'],
+  ['remain', 'detail.remain'],
   ['vs', 'detail.vs'],
   ['sqk', 'detail.sqk'],
   ['src', 'detail.src'],
@@ -58,12 +70,14 @@ export class DetailSheet {
   private readonly grab: HTMLButtonElement;
   private readonly call: HTMLElement;
   private readonly type: HTMLElement;
+  private readonly route: HTMLElement;
   private readonly badges: HTMLElement;
   private readonly follow: HTMLButtonElement;
   private readonly followText: HTMLElement;
   private readonly more: HTMLElement;
   private readonly keys = new Map<KeyId, { val: HTMLElement; sub: HTMLElement }>();
   private readonly fields = new Map<MoreId, HTMLElement>();
+  private readonly rows = new Map<MoreId, HTMLElement>();
   private shown = false;
   private expanded = false;
   private following = false;
@@ -89,7 +103,8 @@ export class DetailSheet {
     this.follow.addEventListener('click', () => this.h.onFollow(!this.following));
     const close = el('button', { class: 'ib ds-close', i18nAria: 'btn.close', attrs: { type: 'button' } }, icon(ICONS.close, 20));
     close.addEventListener('click', () => this.h.onClose());
-    this.badges = el('div', { class: 'ds-badges' });
+    this.badges = el('div', { class: 'ds-badges', attrs: { hidden: '' } });
+    this.route = el('div', { class: 'ds-route', attrs: { hidden: '' } });
 
     const keyRow = el('div', { class: 'ds-keys' });
     for (const [id, label] of KEYS) {
@@ -103,9 +118,11 @@ export class DetailSheet {
     for (const [id, label] of MORE) {
       const dd = el('dd');
       this.fields.set(id, dd);
-      grid.append(el('div', { class: `ds-f f-${id}` }, el('dt', { i18n: label }), dd));
+      const row = el('div', { class: `ds-f f-${id}` }, el('dt', { i18n: label }), dd);
+      this.rows.set(id, row);
+      grid.append(row);
     }
-    // Phase 4: photo, departure → arrival and 「見た！」 go here.
+    // Later: photo and 「見た！」 go here.
     const extra = el('div', { class: 'ds-extra', attrs: { hidden: '' } });
     this.more = el('div', { class: 'ds-more' }, grid, extra);
 
@@ -114,6 +131,7 @@ export class DetailSheet {
       { class: 'dsheet', attrs: { hidden: '', 'aria-live': 'off' } },
       this.grab,
       el('div', { class: 'ds-head' }, el('div', { class: 'ds-id' }, this.call, this.type), this.follow, close),
+      this.route,
       this.badges,
       keyRow,
       this.more,
@@ -233,13 +251,16 @@ export class DetailSheet {
     const a = d.ac;
     const role = colorRole(a);
     if (this.root.dataset.role !== role) this.root.dataset.role = role;
-    setText(this.call, a.flight ?? a.reg ?? a.hex.toUpperCase());
+    setText(this.call, callsignOf(a));
     const model = typeName(a.typeCode) ?? prettyDesc(a.desc);
-    setText(this.type, [a.typeCode, model].filter(Boolean).join(' · ') || t('card.unknownType'));
+    const airline = airlineLabel(a);
+    setText(this.type, [airline, a.typeCode, model].filter(Boolean).join(' · ') || t('card.unknownType'));
+    this.showRoute(d.route);
 
     const badges: Array<[string, string]> = [];
     if (isEmergency(a)) badges.push(['emg', emergencyText(a)]);
-    if (isMil(a)) badges.push(['mil', t('badge.mil')]);
+    const opBadge = operatorBadge(a);
+    if (opBadge) badges.push(opBadge);
     if (isHeli(a)) badges.push(['heli', t('badge.heli')]);
     if (isLow(a)) badges.push(['low', t('badge.low')]);
     if (a.onGround) badges.push(['ground', t('badge.ground')]);
@@ -258,9 +279,16 @@ export class DetailSheet {
     this.key('brg', fmtDeg(brg), compass16(brg));
 
     this.field('flight', a.flight ?? '—');
+    this.field('airline', airline ?? '');
     this.field('reg', a.reg ?? '—');
     const desc = prettyDesc(a.desc);
     this.field('type', [a.typeCode, typeName(a.typeCode) ?? desc].filter(Boolean).join(' · ') || '—');
+    this.field('op', opBadge ? opBadge[1] : '');
+    const r = d.route;
+    const place = (x: RouteAirport): string => `${routeAirportName(x)}（${[x.iata, x.icao].filter(Boolean).join(' / ') || routeAirportCode(x)}）`;
+    this.field('from', r ? place(r.from) : '');
+    this.field('to', r ? place(r.to) : '');
+    this.field('remain', r ? `${fmtDist(r.remainM)}（${t('route.estimated')}）` : '');
     this.field('vs', this.vsLong(a));
     this.field('sqk', a.squawk ?? '—');
     this.field('src', t(`source.${a.source}` as MsgKey));
@@ -287,7 +315,23 @@ export class DetailSheet {
     setTabular(k.sub, sub);
   }
 
+  /** Departure → arrival under the callsign (hidden when unknown). */
+  private showRoute(r: FlightRoute | null): void {
+    const text = r ? routeLong(r) : '';
+    if (this.route.dataset.text === text) return;
+    this.route.dataset.text = text;
+    this.route.hidden = !r;
+    if (r) {
+      this.route.replaceChildren(el('span', { text }), el('small', { text: t('route.estimated') }));
+      this.route.setAttribute('aria-label', t('route.label', { from: routeAirportName(r.from), to: routeAirportName(r.to) }));
+    } else this.route.replaceChildren();
+  }
+
   private field(id: MoreId, val: string): void {
     setTabular(this.fields.get(id)!, val);
+    if (OPTIONAL.has(id)) {
+      const row = this.rows.get(id)!;
+      if (row.hidden !== (val === '')) row.hidden = val === '';
+    }
   }
 }

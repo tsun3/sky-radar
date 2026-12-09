@@ -178,7 +178,7 @@ export class SearchPanel {
 
   private row(r: SearchResult): HTMLElement {
     const a = r.ac;
-    const sub = [a.typeCode && (typeName(a.typeCode) ?? a.typeCode), a.flight && a.reg ? a.reg : undefined].filter(Boolean).join(' · ');
+    const sub = [a.typeCode && (typeName(a.typeCode) ?? a.typeCode), a.flight && a.reg && a.reg !== a.flight ? a.reg : undefined].filter(Boolean).join(' · ');
     const b = el(
       'button',
       { class: 'sp-row', attrs: { type: 'button' } },

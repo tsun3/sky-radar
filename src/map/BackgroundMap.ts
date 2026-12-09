@@ -91,6 +91,8 @@ export class BackgroundMap {
   private camKey = '';
   private size = '';
   private theme: MapTheme | null = null;
+  /** Airport names from the tiles shown (off together with the app's own airports). */
+  private airportsOn = true;
 
   constructor(
     private readonly host: HTMLElement,
@@ -175,6 +177,7 @@ export class BackgroundMap {
       this.host.classList.add('ready');
       // The language may have changed while the style was loading.
       this.applyLang();
+      this.applyAirports();
       this.applyMode();
       this.ev.onReady();
     });
@@ -264,6 +267,19 @@ export class BackgroundMap {
     for (const [layer, field] of labelFields(this.lang)) {
       if (map.getLayer(layer)) map.setLayoutProperty(layer, 'text-field', field);
     }
+  }
+
+  /** Show or hide the airport names drawn from the tiles (airports outside the app's own table). */
+  setAirports(on: boolean): void {
+    if (on === this.airportsOn) return;
+    this.airportsOn = on;
+    this.applyAirports();
+  }
+
+  private applyAirports(): void {
+    const map = this.map;
+    if (!map || !this.ready || !map.getLayer('airport')) return;
+    map.setLayoutProperty('airport', 'visibility', this.airportsOn ? 'visible' : 'none');
   }
 
   /** Hide the map (radar with the background map off) without losing it. */

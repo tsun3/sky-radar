@@ -1,27 +1,33 @@
 import type { Feature, Point } from 'geojson';
 import type { Map as MapLibreMap, MapMouseEvent, MapMovementEvent } from 'maplibre-gl';
 import { viewArea, type Area } from '../data/area';
-import { isEmergency, isHeli, isLow, isMil } from '../data/classify';
+import { isEmergency, isGovMil, isHeli, isLow } from '../data/classify';
+import type { FlightRoute } from '../data/routes';
 import type { TrackStore } from '../data/tracks';
 import type { LatLon } from '../geo/geo';
 import { scaleForZoom } from '../geo/mercator';
 import type { Aircraft, FilterId, Observer } from '../types';
-import { aircraftFeature, AircraftLayer, type AcProps } from './aircraftLayer';
+import { AIRCRAFT_BOTTOM_LAYER, aircraftFeature, AircraftLayer, type AcProps } from './aircraftLayer';
+import { AirportLayer } from './airportLayer';
 import { aircraftColor, type ColorMode } from './colors';
 import { MapOverlay } from './mapOverlay';
 
 /** What the map mode needs from the app. */
 export interface MapModeHost {
   readonly tracks: TrackStore;
-  /** Passes the category filter (すべて／ヘリ／軍用／低空／緊急). */
+  /** Passes the category filter (すべて／ヘリ／官・軍／低空／緊急). */
   matchesCategory(a: Aircraft): boolean;
   /** Inside the altitude range of the slider. */
   inAltRange(a: Aircraft): boolean;
   colorMode(): ColorMode;
   reducedMotion(): boolean;
+  /** Estimated route of an aircraft at (lat, lon), or null. */
+  routeOf(a: Aircraft, lat: number, lon: number): FlightRoute | null;
   observer(): Observer;
   /** Tap on an aircraft (hex) or on empty map (null). */
   onTap(hex: string | null): void;
+  /** Tap on an airport symbol (ICAO code). */
+  onAirportTap(icao: string): void;
   /** The camera stopped moving (user gesture, animation or follow step). */
   onViewSettled(): void;
   /** Following was switched on or off (off also when the user drags the map). */
@@ -46,6 +52,8 @@ export interface MapStats {
 
 /** Largest distance (px) between a tap and an aircraft that still selects it. */
 const HIT_PX = 24;
+/** Aircraft win a tap unless it is this much nearer to an airport. */
+const AIRCRAFT_BIAS_PX = 6;
 /** Time over which following eases the camera onto the aircraft. */
 const CATCH_UP_MS = 700;
 
@@ -71,6 +79,8 @@ export class MapMode {
   /** Positions sent with the last layer update, for hit testing. */
   private readonly rendered = new Map<string, [number, number]>();
   private readonly layer: AircraftLayer;
+  private readonly airports: AirportLayer;
+  private airportsOn = true;
   private readonly overlay: MapOverlay;
   stats: MapStats = { inView: 0, counts: emptyCounts(), ticks: [] };
 
@@ -80,6 +90,7 @@ export class MapMode {
     private readonly h: MapModeHost,
   ) {
     this.layer = new AircraftLayer(map);
+    this.airports = new AirportLayer(map, AIRCRAFT_BOTTOM_LAYER);
     this.overlay = new MapOverlay(overlayHost, map);
     map.on('click', this.onClick);
     map.on('moveend', this.onMoveEnd);
@@ -100,12 +111,14 @@ export class MapMode {
     if (!on) this.setFollow(false);
     this.active = on;
     this.layer.setVisible(on);
+    this.airports.setVisible(on && this.airportsOn);
     this.dirty = true;
     if (!on) {
       this.overlay.clear();
       this.rendered.clear();
       this.layer.setAircraft([]);
       this.layer.setTrail(null, []);
+      this.layer.setRoute(null, 0, 0);
       this.layer.setLimit(null);
       this.stats = { inView: 0, counts: emptyCounts(), ticks: [] };
     }
@@ -114,6 +127,17 @@ export class MapMode {
   /** Refresh the aircraft layer at the next frame (filters or colours changed). */
   invalidate(): void {
     this.dirty = true;
+  }
+
+  /** Airports and bases on the map (setting). */
+  setAirports(on: boolean): void {
+    this.airportsOn = on;
+    this.airports.setVisible(this.active && on);
+  }
+
+  /** Ring around the airport whose details are open (null: none). */
+  setSelectedAirport(icao: string | null): void {
+    this.airports.setSelected(icao);
   }
 
   frame(now: number, selectedHex: string | null): void {
@@ -152,6 +176,7 @@ export class MapMode {
   private updateData(now: number): void {
     this.dirty = false;
     this.lastData = now;
+    this.airports.syncLang();
     const map = this.map;
     const canvas = map.getCanvas();
     const w = canvas.clientWidth;
@@ -178,7 +203,7 @@ export class MapMode {
         if (alt) {
           counts.all++;
           if (isHeli(a)) counts.heli++;
-          if (isMil(a)) counts.mil++;
+          if (isGovMil(a)) counts.mil++;
           if (isLow(a)) counts.low++;
           if (isEmergency(a)) counts.emg++;
         }
@@ -194,6 +219,10 @@ export class MapMode {
     this.layer.setAircraft(features);
     const sel = this.selHex ? this.h.tracks.get(this.selHex) : undefined;
     this.layer.setTrail(sel?.active ? sel.hex : null, sel?.active ? sel.points : []);
+    if (sel?.active) {
+      const p = this.h.tracks.positionAt(sel, now);
+      this.layer.setRoute(this.h.routeOf(sel.ac, p.lat, p.lon), p.lat, p.lon);
+    } else this.layer.setRoute(null, 0, 0);
     this.stats = { inView, counts, ticks };
     // Fewer refreshes when many aircraft are loaded (each one re-lays out the layer).
     const n = features.length;
@@ -335,6 +364,11 @@ export class MapMode {
     };
     for (const [hex, [lon, lat]] of this.rendered) test(hex, lon, lat);
     if (this.selHex && this.selPos) test(this.selHex, this.selPos.lon, this.selPos.lat);
+    const apt = this.airports.hitTest(pt.x, pt.y);
+    if (apt && (!best || apt.d + AIRCRAFT_BIAS_PX < bestD)) {
+      this.h.onAirportTap(apt.icao);
+      return;
+    }
     this.h.onTap(best);
   };
 

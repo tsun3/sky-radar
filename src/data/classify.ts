@@ -1,5 +1,6 @@
 import { FT_TO_M } from '../geo/geo';
 import type { Aircraft, FilterId } from '../types';
+import { MIL_KINDS, operatorOf, PUBLIC_KINDS } from './operators';
 
 /** ICAO type designators of helicopters (in addition to emitter category A7). */
 export const HELI_TYPES: ReadonlySet<string> = new Set([
@@ -61,8 +62,27 @@ export function isHeli(a: Aircraft): boolean {
   return a.category === 'A7' || (a.typeCode !== undefined && HELI_TYPES.has(a.typeCode));
 }
 
+/**
+ * Military: Self-Defense Forces or US forces by operator, else the data
+ * source's military flag (dbFlags bit 0). An aircraft known to belong to the
+ * coast guard, police, fire or another public body is not military even when
+ * a database flags it so.
+ */
 export function isMil(a: Aircraft): boolean {
+  const op = operatorOf(a);
+  if (op) return MIL_KINDS.has(op.kind);
   return (a.dbFlags & 1) !== 0;
+}
+
+/** Public service: 海上保安庁, police, fire departments, doctor helicopters and other government bodies. */
+export function isPublic(a: Aircraft): boolean {
+  const op = operatorOf(a);
+  return op !== null && PUBLIC_KINDS.has(op.kind);
+}
+
+/** The 「官・軍」 filter: military or public service. */
+export function isGovMil(a: Aircraft): boolean {
+  return isMil(a) || isPublic(a);
 }
 
 export function isEmergency(a: Aircraft): boolean {
@@ -88,7 +108,7 @@ export function matchesFilter(a: Aircraft, f: FilterId): boolean {
     case 'heli':
       return isHeli(a);
     case 'mil':
-      return isMil(a);
+      return isGovMil(a);
     case 'low':
       return isLow(a);
     case 'emg':
@@ -96,12 +116,13 @@ export function matchesFilter(a: Aircraft, f: FilterId): boolean {
   }
 }
 
-/** Colour role: emergency > military > helicopter > normal. */
-export type ColorRole = 'emg' | 'mil' | 'heli' | 'normal' | 'ground';
+/** Colour role: emergency > military > public service > helicopter > ground > normal. */
+export type ColorRole = 'emg' | 'mil' | 'pub' | 'heli' | 'normal' | 'ground';
 
 export function colorRole(a: Aircraft): ColorRole {
   if (isEmergency(a)) return 'emg';
   if (isMil(a)) return 'mil';
+  if (isPublic(a)) return 'pub';
   if (isHeli(a)) return 'heli';
   if (a.onGround) return 'ground';
   return 'normal';
@@ -151,7 +172,7 @@ export function countByFilter(list: readonly Aircraft[]): Record<FilterId, numbe
   for (const a of list) {
     c.all++;
     if (isHeli(a)) c.heli++;
-    if (isMil(a)) c.mil++;
+    if (isGovMil(a)) c.mil++;
     if (isLow(a)) c.low++;
     if (isEmergency(a)) c.emg++;
   }

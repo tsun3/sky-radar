@@ -132,3 +132,31 @@ describe('worldwide lookup through the relay', () => {
     expect(urls).toEqual([]);
   });
 });
+
+describe('search by airline and by flight number', () => {
+  const tracks = [
+    tr({ hex: '86e4a1', flight: 'JAL915', typeCode: 'B789' }),
+    tr({ hex: '8451a1', flight: 'APJ312', typeCode: 'A320' }),
+    tr({ hex: '8451a2', flight: 'ANA208', typeCode: 'B788' }),
+    tr({ hex: '8451a3', flight: 'JJP7', typeCode: 'A320' }),
+  ];
+  const flights = (q: string): Array<string | undefined> => matchLocal(tracks, q).map((t) => t.ac.flight);
+
+  it('finds the flights of an airline by its name', () => {
+    expect(flights('ピーチ')).toEqual(['APJ312']);
+    expect(flights('ジェットスター')).toEqual(['JJP7']);
+    expect(flights('全日空')).toEqual(['ANA208']);
+    expect(flights('Peach')).toEqual(['APJ312']);
+  });
+
+  it('finds a flight by its number with the airline’s IATA code', () => {
+    expect(flights('NH208')).toEqual(['ANA208']);
+    expect(flights('MM 312')).toEqual(['APJ312']);
+    expect(flights('JL0915')).toEqual(['JAL915']);
+  });
+
+  it('looks the callsign up first for such a flight number, but keeps type designators as types', () => {
+    expect(lookupPlan('NH208')[0]).toEqual({ kind: 'callsign', value: 'ANA208' });
+    expect(lookupPlan('B789')[0]).toEqual({ kind: 'type', value: 'B789' });
+  });
+});

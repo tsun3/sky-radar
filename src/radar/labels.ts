@@ -119,3 +119,51 @@ export function maxLabelsForRange(rangeKm: number): number {
   if (rangeKm <= 100) return 10;
   return 8;
 }
+
+/** A fixed point (airport) whose label goes right beside its symbol. */
+export interface PointLabelRequest {
+  id: string;
+  /** Symbol centre and radius. */
+  x: number;
+  y: number;
+  r: number;
+  /** Label size. */
+  w: number;
+  h: number;
+}
+
+/**
+ * Labels beside fixed points such as airports, without leader lines: right of
+ * the symbol, else left, above or below. Requests must be sorted by priority.
+ * A label is skipped when every position collides with an earlier label,
+ * another point's symbol, the cardinal letters, the observer or the scope edge;
+ * bearing numbers and ring labels are avoided when another position is free.
+ */
+export function placePointLabels(
+  reqs: readonly PointLabelRequest[],
+  bounds: Circle,
+  obstacles: Obstacles = NO_OBSTACLES,
+): Array<Rect & { id: string }> {
+  const placed: Array<Rect & { id: string }> = [];
+  const symbols = reqs.map((q) => ({ id: q.id, x: q.x - q.r, y: q.y - q.r, w: 2 * q.r, h: 2 * q.r }));
+  const centre: Rect = { x: bounds.cx - 8, y: bounds.cy - 8, w: 16, h: 16 };
+  for (const q of reqs) {
+    const g = q.r + 3;
+    const cands: Array<Rect & { id: string }> = [
+      { id: q.id, x: q.x + g, y: q.y - q.h / 2, w: q.w, h: q.h },
+      { id: q.id, x: q.x - g - q.w, y: q.y - q.h / 2, w: q.w, h: q.h },
+      { id: q.id, x: q.x - q.w / 2, y: q.y - g - q.h, w: q.w, h: q.h },
+      { id: q.id, x: q.x - q.w / 2, y: q.y + g, w: q.w, h: q.h },
+    ];
+    const free = (c: Rect, avoidSoft: boolean): boolean =>
+      insideCircle(c, bounds) &&
+      !overlaps(c, centre) &&
+      !placed.some((p) => overlaps(c, p)) &&
+      !obstacles.hard.some((o) => overlaps(c, o)) &&
+      (!avoidSoft || !obstacles.soft.some((o) => overlaps(c, o))) &&
+      !symbols.some((s) => s.id !== q.id && overlaps(c, s));
+    const pick = cands.find((c) => free(c, true)) ?? cands.find((c) => free(c, false));
+    if (pick) placed.push(pick);
+  }
+  return placed;
+}

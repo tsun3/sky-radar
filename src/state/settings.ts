@@ -24,6 +24,8 @@ export interface Settings {
   units: Units | null;
   /** Background map under the radar. */
   map: boolean;
+  /** Airports, bases and heliports on the radar and the map. */
+  airports: boolean;
   /** Mode shown at start: the last one used. */
   mode: AppMode;
   /** Aircraft colours on the map: by altitude or by type. */
@@ -54,6 +56,7 @@ export function defaultSettings(): Settings {
     declination: true,
     units: null,
     map: true,
+    airports: true,
     mode: 'radar',
     colorMode: 'alt',
     altMinFt: 0,
@@ -99,6 +102,7 @@ export function loadSettings(): Settings {
     declination: pick(raw.declination, (x) => typeof x === 'boolean', d.declination),
     units: parseUnits(raw.units),
     map: pick(raw.map, (x) => typeof x === 'boolean', d.map),
+    airports: pick(raw.airports, (x) => typeof x === 'boolean', d.airports),
     mode: pick(raw.mode, (x) => x === 'radar' || x === 'map', d.mode),
     colorMode: pick(raw.colorMode, (x) => x === 'alt' || x === 'type', d.colorMode),
     ...parseAltRange(raw.altMinFt, raw.altMaxFt),

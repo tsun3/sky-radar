@@ -1,5 +1,7 @@
 import { destination, KT_TO_MS, normDeg } from '../geo/geo';
+import type { Aircraft } from '../types';
 import { parseFeed, type FeedSnapshot } from './normalize';
+import { fixedRoute, type FlightRoute } from './routes';
 
 /**
  * Synthetic traffic around the observer for demo mode. Every record is a
@@ -55,7 +57,13 @@ const FIXED: DemoDef[] = [
   // Helicopters
   { kind: 'orbit', hex: '8500c1', r: 'JA02DH', t: 'EC35', desc: 'EUROCOPTER EC-135', category: 'A7', alt: 1000, gs: 85, centerBrg: 40, centerKm: 2.6, radiusKm: 1.1 },
   { kind: 'line', hex: '8501d4', flight: 'MH966', r: 'JA966A', t: 'AS65', desc: 'AEROSPATIALE AS-365 Dauphin', category: 'A7', alt: 1500, gs: 120, startBrg: 195, startKm: 12, track: 18, loopKm: 24 },
+  // Public: coast guard, police (警視庁) and an air ambulance (ドクターヘリ)
+  { kind: 'line', hex: '867bee', flight: 'JA722A', r: 'JA722A', t: 'DH8C', desc: 'DE HAVILLAND DHC-8-300', category: 'A2', alt: 3000, gs: 200, startBrg: 115, startKm: 30, track: 225, loopKm: 60 },
+  { kind: 'orbit', hex: '845fc5', r: 'JA11MP', t: 'EC55', desc: 'EUROCOPTER EC-155', category: 'A7', alt: 1500, gs: 90, centerBrg: 340, centerKm: 12, radiusKm: 2.4 },
+  { kind: 'line', hex: '863aec', r: 'JA6908', t: 'EXPL', desc: 'MD HELICOPTERS MD-900 Explorer', category: 'A7', alt: 1300, gs: 120, startBrg: 62, startKm: 26, track: 235, loopKm: 52 },
   // Military
+  { kind: 'line', hex: '87c40c', r: '91701', t: 'V22', desc: 'BELL-BOEING V-22 Osprey', dbFlags: 1, alt: 4500, gs: 240, startBrg: 215, startKm: 38, track: 35, loopKm: 76 },
+  { kind: 'line', hex: '87c31d', r: '9906', t: 'US2', desc: 'SHINMAYWA US-2', category: 'A4', dbFlags: 1, alt: 6000, gs: 250, startBrg: 175, startKm: 44, track: 5, loopKm: 88 },
   { kind: 'line', hex: 'ae1462', flight: 'RCH851', r: '08-8604', t: 'C30J', desc: 'LOCKHEED MARTIN C-130J', category: 'A4', dbFlags: 1, alt: 8000, gs: 280, startBrg: 352, startKm: 28, track: 172, loopKm: 56 },
   { kind: 'orbit', hex: 'ae2f31', flight: 'VV60', r: '18-6610', t: 'H60', desc: 'SIKORSKY UH-60 Black Hawk', category: 'A7', dbFlags: 1, alt: 1200, gs: 110, centerBrg: 250, centerKm: 6, radiusKm: 2.2 },
   { kind: 'line', hex: '87c0f5', flight: 'EAGLE01', r: '52-8850', t: 'F15', desc: 'BOEING F-15 Eagle', category: 'A6', dbFlags: 1, alt: 22000, gs: 520, startBrg: 120, startKm: 48, track: 300, loopKm: 96 },
@@ -72,6 +80,24 @@ const FIXED: DemoDef[] = [
   // Taxiing
   { kind: 'line', hex: '84f001', flight: 'SKY102', r: 'JA737L', t: 'B738', desc: 'BOEING 737-800', category: 'A3', alt: 'ground', gs: 12, startBrg: 150, startKm: 9, track: 340, loopKm: 1.5 },
 ];
+
+/** Routes of the sample flights (ICAO codes of Japanese airports). */
+const DEMO_ROUTES: Readonly<Record<string, readonly [string, string]>> = {
+  JAL915: ['RJTT', 'ROAH'],
+  ANA208: ['RJCC', 'RJTT'],
+  SKY711: ['RJFF', 'RJTT'],
+  APJ312: ['RJBB', 'RJCC'],
+  JJP7: ['RJAA', 'RJFF'],
+  JAC3741: ['RJFK', 'RJKA'],
+  ADO53: ['RJCC', 'RJTT'],
+  SKY102: ['RJTT', 'RJCC'],
+};
+
+/** Route of a sample flight: the sample aircraft fly near the observer, so there is no leg check. */
+export function demoRoute(a: Aircraft, lat: number, lon: number): FlightRoute | null {
+  const r = a.flight ? DEMO_ROUTES[a.flight] : undefined;
+  return r ? fixedRoute(r[0], r[1], lat, lon) : null;
+}
 
 /** Deterministic pseudo-random generator (mulberry32). */
 function rng(seed: number): () => number {

@@ -64,7 +64,7 @@ const NAMES: Record<string, string> = {
   AH1: 'Bell AH-1 Cobra', H47: 'Boeing CH-47 Chinook', H64: 'Boeing AH-64 Apache',
   H60: 'Sikorsky H-60 Black Hawk / Seahawk', H53: 'Sikorsky CH-53', S76: 'Sikorsky S-76',
   S92: 'Sikorsky S-92', R22: 'Robinson R22', R44: 'Robinson R44', R66: 'Robinson R66',
-  H500: 'MD Helicopters 500', MD60: 'MD Helicopters MD 600', OH1: 'Kawasaki OH-1',
+  H500: 'MD Helicopters 500', MD60: 'MD Helicopters MD 600', EXPL: 'MD Helicopters MD 900 Explorer', OH1: 'Kawasaki OH-1',
 };
 
 export function typeName(typeCode: string | undefined): string | undefined {

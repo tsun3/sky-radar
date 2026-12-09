@@ -1,4 +1,5 @@
-import type { ExpressionSpecification, LayerSpecification, StyleSpecification } from '@maplibre/maplibre-gl-style-spec';
+import type { ExpressionSpecification, FilterSpecification, LayerSpecification, StyleSpecification } from '@maplibre/maplibre-gl-style-spec';
+import { AIRPORT_IATAS, AIRPORT_ICAOS } from '../data/airportsJp';
 import type { Lang } from '../i18n';
 
 /** OpenFreeMap public instance (OpenMapTiles schema, no key, no request limits). */
@@ -55,6 +56,17 @@ export function airportExpr(lang: Lang): ExpressionSpecification {
   const code: ExpressionSpecification = ['coalesce', ['get', 'iata'], ['get', 'icao'], ''];
   return ['step', ['zoom'], code, 11, ['case', ['!=', code, ''], ['concat', code, '\n', nameExpr(lang)], nameExpr(lang)]];
 }
+
+/**
+ * Airports the tiles label themselves: those with a code, except the ones the
+ * app draws with its own symbols (Japanese airports and bases, see airportsJp).
+ */
+export const TILE_AIRPORT_FILTER: FilterSpecification = [
+  'all',
+  ['any', ['has', 'iata'], ['has', 'icao']],
+  ['match', ['coalesce', ['get', 'icao'], ''], [...AIRPORT_ICAOS], false, true],
+  ['match', ['coalesce', ['get', 'iata'], ''], [...AIRPORT_IATAS], false, true],
+];
 
 /** A value that grows linearly with zoom (stops: zoom, value, zoom, value…). */
 function ramp(...stops: number[]): ExpressionSpecification {
@@ -147,7 +159,7 @@ function labels(lang: Lang): LayerSpecification[] {
       source: SRC,
       'source-layer': 'aerodrome_label',
       minzoom: 8,
-      filter: ['any', ['has', 'iata'], ['has', 'icao']],
+      filter: TILE_AIRPORT_FILTER,
       layout: {
         'text-field': airportExpr(lang),
         'text-font': BOLD,

@@ -69,6 +69,14 @@ function field(label: string, control: HTMLElement): HTMLElement {
   return el('label', { class: 'field' }, el('span', { class: 'flabel', text: label }), control);
 }
 
+/** Tables the app carries or reads on demand: airlines and routes, airports, government and military aircraft. */
+const DATA_CREDITS: ReadonlyArray<{ label: string; href: string }> = [
+  { label: 'VRS standing data', href: 'https://github.com/vradarserver/standing-data' },
+  { label: 'OurAirports', href: 'https://ourairports.com/data/' },
+  { label: 'plane-alert-db', href: 'https://github.com/sdr-enthusiasts/plane-alert-db' },
+  { label: 'ODbL 1.0', href: 'https://opendatacommons.org/licenses/odbl/1-0/' },
+];
+
 function hint(text: string, cls = 'hint'): HTMLElement {
   return el('p', { class: cls, text });
 }
@@ -156,7 +164,13 @@ export class SettingsSheet {
       this.source(s),
       this.interval(s),
       section('settings.demo', toggle('settings.demo', s.demo, (v) => this.host.update({ demo: v })), hint(t('settings.demoHint'))),
-      section('settings.map', toggle('settings.mapShow', s.map, (v) => this.host.update({ map: v })), hint(t('settings.mapHint'))),
+      section(
+        'settings.map',
+        toggle('settings.mapShow', s.map, (v) => this.host.update({ map: v })),
+        hint(t('settings.mapHint')),
+        toggle('settings.airports', s.airports, (v) => this.host.update({ airports: v })),
+        hint(t('settings.airportsHint')),
+      ),
       this.language(s),
       this.units(s),
       this.compass(s),
@@ -342,7 +356,7 @@ export class SettingsSheet {
 
   private credits(): HTMLElement {
     const links = el('ul', { class: 'links' });
-    const items = [...Object.values(PROVIDERS).map((p) => ({ label: p.label, href: p.homepage })), ...MAP_CREDITS];
+    const items = [...Object.values(PROVIDERS).map((p) => ({ label: p.label, href: p.homepage })), ...DATA_CREDITS, ...MAP_CREDITS];
     for (const c of items) {
       links.append(el('li', {}, el('a', { text: c.label, attrs: { href: c.href, target: '_blank', rel: 'noopener' } })));
     }

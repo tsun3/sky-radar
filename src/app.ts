@@ -1,9 +1,12 @@
+import { AIRPORTS, airportByIcao } from './data/airportsJp';
 import { insideArea } from './data/area';
 import { countByFilter, inAltRange, matchesFilter } from './data/classify';
-import { DemoTraffic } from './data/demo';
+import { callsignOf } from './data/identity';
+import { demoRoute, DemoTraffic } from './data/demo';
 import { Feed, type FeedQuery, type FeedStatus } from './data/fetcher';
 import { fetchHex, lookupWorld, matchLocal, type LookupContext } from './data/lookup';
 import { MAX_RADIUS_NM, PROVIDERS } from './data/providers';
+import { RouteStore, type FlightRoute } from './data/routes';
 import { TrackStore } from './data/tracks';
 import { FT_TO_M, haversine, NM_TO_M, normDeg } from './geo/geo';
 import { declinationDeg } from './geo/magnetic';
@@ -20,6 +23,7 @@ import { GpsService, type GpsFix } from './sensors/location';
 import { presetById } from './state/presets';
 import { effectiveRelayUrl, loadAdsbxKey, loadSettings, saveAdsbxKey, saveSettings, type AppMode, type Settings } from './state/settings';
 import type { Aircraft, FilterId, Observer } from './types';
+import { AirportPanel } from './ui/airportPanel';
 import { AltSlider } from './ui/altSlider';
 import { Corners } from './ui/corners';
 import { DetailSheet } from './ui/detailSheet';
@@ -71,16 +75,17 @@ function loadLastFix(): GpsFix | null {
   return null;
 }
 
-function label(a: Aircraft): string {
-  return a.flight ?? a.reg ?? a.hex.toUpperCase();
-}
-
 export class App {
   private s: Settings;
   private adsbxKey: string;
   private readonly session: SessionOverrides = {};
   private readonly tracks = new TrackStore();
   private readonly demo = new DemoTraffic();
+  /** Departure and arrival by callsign, fetched when an aircraft is shown. */
+  private readonly routes = new RouteStore(() => {
+    this.lastUi = 0;
+    this.mapMode?.invalidate();
+  });
   private readonly feed: Feed;
   private readonly gps: GpsService;
   private readonly compass: CompassService;
@@ -126,6 +131,7 @@ export class App {
   private readonly mapCorners: MapCorners;
   private readonly altSlider: AltSlider;
   private readonly detail: DetailSheet;
+  private readonly aptPanel: AirportPanel;
   private readonly search: SearchPanel;
   private readonly limitNote: HTMLElement;
   private readonly mapLoading: HTMLElement;
@@ -153,7 +159,8 @@ export class App {
     this.filters.setActive(this.s.filter);
     this.stageWrap = el('main', { class: 'stage-wrap' });
     this.radar = new RadarView(this.stageWrap, {
-      onTap: (hex) => this.select(hex),
+      onTap: (hex) => this.onRadarTap(hex),
+      onAirportTap: (icao) => this.onAirportTap(icao),
       onZoom: (f) => this.onPinch(f),
       onZoomEnd: () => this.onPinchEnd(),
     });
@@ -201,11 +208,11 @@ export class App {
     this.detail = new DetailSheet({
       onClose: () => this.select(null),
       onFollow: (on) => this.mapMode?.setFollow(on),
-      onHeight: (px) => {
-        this.stageWrap.style.setProperty('--sheet-h', `${px}px`);
-        this.mapMode?.setSheetHeight(px);
-        this.fitSlider();
-      },
+      onHeight: () => this.onSheetHeight(),
+    });
+    this.aptPanel = new AirportPanel({
+      onClose: () => this.closeAirport(),
+      onHeight: () => this.onSheetHeight(),
     });
     this.search = new SearchPanel({
       local: (q) => this.searchLocal(q),
@@ -214,7 +221,7 @@ export class App {
       pick: (r) => this.pick(r),
       onToggle: () => (this.lastUi = 0),
     });
-    this.stageWrap.append(this.banner.root, this.detail.root, this.search.root, this.toaster.root);
+    this.stageWrap.append(this.banner.root, this.detail.root, this.aptPanel.root, this.search.root, this.toaster.root);
 
     this.card = new TargetCard({
       onRelease: () => this.select(null),
@@ -401,6 +408,11 @@ export class App {
       this.session.map = undefined;
       this.syncMap();
     }
+    if (patch.airports !== undefined) {
+      this.mapMode?.setAirports(this.s.airports);
+      this.bgMap?.setAirports(this.s.airports);
+      if (!this.s.airports) this.closeAirport();
+    }
     if (patch.locMode !== undefined || patch.presetId !== undefined || patch.manual !== undefined) {
       this.session.loc = undefined;
       if (this.s.locMode === 'gps') this.gps.start();
@@ -477,6 +489,7 @@ export class App {
     this.radar.root.dataset.i18nAria = aria;
     this.radar.root.setAttribute('aria-label', t(aria));
     if (!map) this.search.close();
+    this.closeAirport();
     this.syncMap();
     this.syncMapMode();
     this.syncDetail();
@@ -496,6 +509,7 @@ export class App {
         onReady: () => this.onMapReady(),
         onError: (kind) => this.onMapError(kind),
       });
+      this.bgMap.setAirports(this.s.airports);
     } else if (this.mapBroken && this.bgMap) {
       this.bgMap.destroy();
       this.bgMap = null;
@@ -511,7 +525,10 @@ export class App {
   private onMapReady(): void {
     const map = this.bgMap?.instance;
     if (!map) return;
-    this.mapMode ??= new MapMode(map, this.radar.mapHost, this.mapModeHost());
+    if (!this.mapMode) {
+      this.mapMode = new MapMode(map, this.radar.mapHost, this.mapModeHost());
+      this.mapMode.setAirports(this.s.airports);
+    }
     this.syncMap();
     this.syncMapMode();
   }
@@ -550,8 +567,10 @@ export class App {
       inAltRange: (a) => inAltRange(a, this.s.altMinFt, this.s.altMaxFt),
       colorMode: () => this.s.colorMode,
       reducedMotion: () => this.reducedMotion.matches,
+      routeOf: (a, lat, lon) => this.routeOf(a, lat, lon),
       observer: () => this.observer(),
       onTap: (hex) => this.onMapTap(hex),
+      onAirportTap: (icao) => this.onAirportTap(icao),
       onViewSettled: () => this.onViewSettled(),
       onFollowChange: (on) => this.detail.setFollowing(on),
     };
@@ -584,10 +603,24 @@ export class App {
     };
   }
 
-  /** The altitude range needs some height between the top corners and the bottom ones (above the sheet). */
+  /** Height of whichever sheet covers the bottom of the stage (aircraft details or airport details). */
+  private sheetPx(): number {
+    return Math.max(this.detail.height, this.aptPanel.height);
+  }
+
+  private onSheetHeight(): void {
+    const px = this.sheetPx();
+    this.stageWrap.style.setProperty('--sheet-h', `${px}px`);
+    this.mapMode?.setSheetHeight(px);
+    this.fitSlider();
+  }
+
+  /** The altitude range (and the bottom corners) need some height between the top corners and the sheet. */
   private fitSlider(): void {
-    const free = this.stageWrap.clientHeight - this.detail.height - 148;
+    const px = this.sheetPx();
+    const free = this.stageWrap.clientHeight - px - 148;
     this.altSlider.root.classList.toggle('cramped', free < 130);
+    this.mapCorners.fitSheet(px);
   }
 
   /** The map stopped moving: check the 250 nm limit and fetch the new area if needed (throttled). */
@@ -613,6 +646,7 @@ export class App {
 
   /** Select an aircraft (null releases it). The selection is shared by both modes. */
   private select(hex: string | null): void {
+    if (hex) this.closeAirport();
     if (hex !== this.lockedHex) {
       this.lockedHex = hex;
       this.lockedLabel = '';
@@ -623,9 +657,22 @@ export class App {
     this.syncDetail();
   }
 
+  /** Radar tap on an aircraft (hex) or on empty scope (null); the first empty tap only closes airport details. */
+  private onRadarTap(hex: string | null): void {
+    if (hex === null && this.aptPanel.isOpen) {
+      this.closeAirport();
+      return;
+    }
+    this.select(hex);
+  }
+
   private onMapTap(hex: string | null): void {
     if (this.search.isOpen) {
       this.search.close();
+      return;
+    }
+    if (hex === null && this.aptPanel.isOpen) {
+      this.closeAirport();
       return;
     }
     this.select(hex);
@@ -636,17 +683,40 @@ export class App {
     }
   }
 
+  /**
+   * Details of a tapped airport. On the map they take the bottom of the screen
+   * from the aircraft sheet, so the aircraft is released; the radar keeps it.
+   */
+  private onAirportTap(icao: string): void {
+    if (this.search.isOpen) {
+      this.search.close();
+      return;
+    }
+    const a = airportByIcao(icao);
+    if (!a) return;
+    if (this.s.mode === 'map') this.select(null);
+    this.aptPanel.show(a, this.observer());
+    this.mapMode?.setSelectedAirport(icao);
+    this.lastUi = 0;
+  }
+
+  private closeAirport(): void {
+    if (!this.aptPanel.isOpen) return;
+    this.aptPanel.close();
+    this.mapMode?.setSelectedAirport(null);
+  }
+
   /** Release an aircraft that dropped out of the data, with a notice. */
   private checkLost(): void {
     const hex = this.lockedHex;
     if (!hex) return;
     const tr = this.tracks.get(hex);
     if (tr?.active) {
-      this.lockedLabel = label(tr.ac);
+      this.lockedLabel = callsignOf(tr.ac);
       return;
     }
     if (this.tracks.version === 0) return;
-    const name = this.lockedLabel || (tr ? label(tr.ac) : '');
+    const name = this.lockedLabel || (tr ? callsignOf(tr.ac) : '');
     // (An address from ?select= that never showed up is released silently.)
     if (name) this.toaster.show(t('detail.lost', { c: name }), 4000);
     this.select(null);
@@ -661,11 +731,16 @@ export class App {
       return;
     }
     const p = this.tracks.positionAt(tr, now);
-    this.detail.update({ ac: tr.ac, lat: p.lat, lon: p.lon, obs: this.observer() });
+    this.detail.update({ ac: tr.ac, lat: p.lat, lon: p.lon, obs: this.observer(), route: this.routeOf(tr.ac, p.lat, p.lon) });
     if (!this.detail.isOpen) {
       this.detail.open();
       this.detail.setFollowing(this.mapMode?.isFollowing ?? false);
     }
+  }
+
+  /** Estimated departure and arrival of an aircraft at (lat, lon). Sample flights have fixed routes. */
+  private routeOf(a: Aircraft, lat: number, lon: number): FlightRoute | null {
+    return this.isDemo() ? demoRoute(a, lat, lon) : this.routes.routeFor(a, lat, lon);
   }
 
   private lookupCtx(signal?: AbortSignal): LookupContext {
@@ -866,6 +941,8 @@ export class App {
         compassOn: rotation !== null,
         highlightHex: this.highlightHex,
         reducedMotion: this.reducedMotion.matches,
+        airports: this.s.airports ? AIRPORTS : null,
+        selectedAirport: this.aptPanel.icao,
       },
       now,
     );
@@ -1004,6 +1081,7 @@ export class App {
         loading,
         problem,
         locked: false,
+        route: null,
         inRange: true,
         headingDeg: null,
         compassOn: false,
@@ -1032,6 +1110,7 @@ export class App {
         loading,
         problem,
         locked: this.lockedHex !== null && this.lockedHex === hex,
+        route: item ? this.routeOf(item.tr.ac, item.lat, item.lon) : null,
         inRange: item ? item.distM <= rangeM : true,
         headingDeg: heading,
         compassOn: this.compassOn,
@@ -1039,6 +1118,7 @@ export class App {
       });
     }
     this.pollSelected(now);
+    this.aptPanel.update(obs);
 
     this.footer.set(provider, demo, this.mapShown());
     this.sheet.tick(now);

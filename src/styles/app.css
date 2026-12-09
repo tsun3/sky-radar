@@ -12,6 +12,7 @@
   --muted: #6f93a0;
   --heli: #ffb020;
   --mil: #ff5c7a;
+  --pub: #8fe05a;
   --emg: #ff3347;
   --low: #8fe9ff;
   --ground: #6aa7b8;
@@ -598,6 +599,9 @@ p {
 .card[data-role='mil'] {
   --c: var(--mil);
 }
+.card[data-role='pub'] {
+  --c: var(--pub);
+}
 .card[data-role='ground'] {
   --c: var(--ground);
 }
@@ -698,9 +702,41 @@ p {
   border-color: color-mix(in srgb, var(--mil) 60%, transparent);
   color: var(--mil);
 }
+.b-pub {
+  border-color: color-mix(in srgb, var(--pub) 60%, transparent);
+  color: var(--pub);
+}
 .b-heli {
   border-color: color-mix(in srgb, var(--heli) 60%, transparent);
   color: var(--heli);
+}
+/* Departure → arrival among the badges: plain text, kept before the badges after it. */
+.card-badges .route {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding-right: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--text);
+}
+.card-badges .route span,
+.ds-route span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-badges .route small,
+.ds-route small {
+  flex: none;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--muted);
 }
 .b-low {
   border-color: color-mix(in srgb, var(--low) 50%, transparent);
@@ -1048,10 +1084,18 @@ p {
 .map-ui .corner.bl,
 .map-ui .corner.br {
   bottom: calc(var(--sheet-h, 0px) + 4px);
-  transition: bottom 0.25s ease;
+  transition:
+    bottom 0.25s ease,
+    opacity 0.2s ease,
+    visibility 0.2s;
 }
 .map-ui .corner.br {
   bottom: calc(var(--sheet-h, 0px) + 6px);
+}
+/* Under an expanded detail sheet (they would run into the top corners). */
+.map-ui .corner.covered {
+  visibility: hidden;
+  opacity: 0;
 }
 .scale {
   display: flex;
@@ -1304,6 +1348,9 @@ p {
 .dsheet[data-role='mil'] {
   --c: var(--mil);
 }
+.dsheet[data-role='pub'] {
+  --c: var(--pub);
+}
 .dsheet[data-role='ground'] {
   --c: var(--ground);
 }
@@ -1371,12 +1418,29 @@ p {
   background: var(--cyan);
   box-shadow: 0 0 14px rgba(54, 226, 255, 0.4);
 }
+.ds-route {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 6px;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text);
+}
+.ds-route[hidden] {
+  display: none;
+}
 .ds-badges {
   display: flex;
   gap: 4px;
   height: 18px;
   margin-top: 6px;
   overflow: hidden;
+}
+.ds-badges[hidden] {
+  display: none;
 }
 .ds-keys {
   display: grid;
@@ -1451,8 +1515,115 @@ p {
   text-align: right;
   color: var(--text);
 }
-.ds-f.f-type {
+.ds-f.f-type,
+.ds-f.f-from,
+.ds-f.f-to {
   grid-column: 1 / -1;
+}
+.ds-f[hidden] {
+  display: none;
+}
+
+/* ----------------------------------------------------------- airport panel */
+.apanel {
+  --c: #cdeff8;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  width: min(560px, 100%);
+  margin: 0 auto;
+  padding: 8px 10px 10px 15px;
+  border: 1px solid var(--line-2);
+  border-bottom: 0;
+  border-radius: 18px 18px 0 0;
+  background: linear-gradient(180deg, #0e1f28, #08121a 70%);
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.5);
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.apanel[hidden] {
+  display: none;
+}
+.apanel.entering {
+  transform: translateY(100%);
+  transition: none;
+}
+.apanel[data-kind='base'] {
+  --c: #ff8fa3;
+}
+.apanel::before {
+  content: '';
+  position: absolute;
+  top: 12px;
+  left: 0;
+  width: 3px;
+  height: 32px;
+  border-radius: 0 3px 3px 0;
+  background: var(--c);
+  box-shadow: 0 0 10px var(--c);
+}
+.ap-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ap-sym {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+.ap-id {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ap-name {
+  margin: 0;
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #fff;
+}
+.ap-kind {
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+}
+.ap-close {
+  width: 40px;
+  height: 40px;
+}
+.ap-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 16px;
+  row-gap: 2px;
+  margin: 6px 0 0 34px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--text);
+}
+.ap-code {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.ap-fact[hidden] {
+  display: none;
+}
+.ap-fact small {
+  margin-right: 5px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.ap-fact b {
+  font-weight: 600;
 }
 
 /* ------------------------------------------------------------------ search */

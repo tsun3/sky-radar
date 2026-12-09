@@ -25,6 +25,14 @@ describe('settings', () => {
     expect(loadSettings().map).toBe(true);
   });
 
+  it('shows airports by default and remembers the switch', () => {
+    expect(loadSettings().airports).toBe(true);
+    saveSettings({ ...loadSettings(), airports: false });
+    expect(loadSettings().airports).toBe(false);
+    store.set('skyradar.settings.v1', JSON.stringify({ airports: 0 }));
+    expect(loadSettings().airports).toBe(true);
+  });
+
   it('keeps a pinch-zoomed range', () => {
     saveSettings({ ...loadSettings(), rangeM: 37_412 });
     expect(loadSettings().rangeM).toBe(37_412);

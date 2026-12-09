@@ -47,6 +47,7 @@ export class MapCorners {
   private readonly northBtn: HTMLButtonElement;
   private readonly northSvg: SVGSVGElement;
   private bearingKey = '';
+  private readonly corners: Readonly<Record<'tl' | 'tr' | 'bl' | 'br', HTMLElement>>;
 
   constructor(overlay: HTMLElement, h: MapCornerHandlers) {
     this.scaleBar = el('i');
@@ -83,6 +84,7 @@ export class MapCorners {
     const br = el('div', { class: 'corner br' }, el('div', { class: 'k', i18n: 'corner.source' }), this.src, this.upd);
 
     overlay.append(tl, tr, bl, br);
+    this.corners = { tl, tr, bl, br };
   }
 
   setScale(widthPx: number, label: string): void {
@@ -114,6 +116,20 @@ export class MapCorners {
     this.colorBtn.dataset.i18nAria = key;
     this.colorBtn.setAttribute('aria-label', t(key));
     this.colorBtn.title = t(key);
+  }
+
+  /**
+   * The bottom corners ride on top of the detail sheet. Above a tall (expanded)
+   * sheet they would run into the top corners, so the sheet covers them instead.
+   */
+  fitSheet(sheetPx: number): void {
+    const { tl, tr, bl, br } = this.corners;
+    const h = bl.parentElement?.clientHeight ?? 0;
+    if (h === 0) return; // radar mode: not shown
+    const fits = (c: HTMLElement, above: HTMLElement): boolean =>
+      h - sheetPx - 6 - c.offsetHeight >= above.offsetTop + above.offsetHeight + 4;
+    bl.classList.toggle('covered', !fits(bl, tl));
+    br.classList.toggle('covered', !fits(br, tr));
   }
 
   /** The north button appears while the map is turned, its arrow pointing north. */

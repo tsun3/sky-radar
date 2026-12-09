@@ -1,5 +1,6 @@
 import { haversine } from '../geo/geo';
 import type { Aircraft } from '../types';
+import { airlinesMatching, callsignFromIata, splitCallsign } from './airlines';
 import { parseFeed } from './normalize';
 import type { Track } from './tracks';
 import { typeName } from './typeNames';
@@ -7,15 +8,22 @@ import { typeName } from './typeNames';
 /** What a worldwide lookup searches by (relay routes /fi|lol/{kind}/{value}). */
 export type LookupKind = 'hex' | 'callsign' | 'reg' | 'type';
 
-/** Upper case without spaces and hyphens, for matching ("ja-861j" → "JA861J"). */
+/** Callsign of a flight number written with an IATA code (NH208 → ANA208); not for type designators (B789 is not UIA789). */
+function iataFlight(q: string): string | null {
+  return typeName(q) ? null : callsignFromIata(q);
+}
+
+/** Upper case without spaces and hyphens, full-width letters folded, for matching ("ja-861j" → "JA861J"). */
 export function squash(s: string): string {
-  return s.toUpperCase().replace(/[\s-]+/g, '');
+  return s.normalize('NFKC').toUpperCase().replace(/[\s-]+/g, '');
 }
 
 /**
  * Loaded aircraft matching a query by callsign, registration, hex or type,
- * ignoring case and hyphens: exact matches first, then prefixes, then (callsign
- * and registration) substrings; nearest to `center` first within each group.
+ * ignoring case and hyphens: exact matches first, then prefixes and airlines
+ * by name (「ピーチ」, "jetstar"), then (callsign and registration) substrings;
+ * nearest to `center` first within each group. A flight number with the
+ * airline's IATA code (NH208) finds its callsign (ANA208).
  */
 export function matchLocal(
   tracks: readonly Track[],
@@ -26,6 +34,8 @@ export function matchLocal(
   const q = squash(query);
   if (q.length < 2) return [];
   const hexQ = q.toLowerCase();
+  const airlines = new Set(airlinesMatching(query).map((al) => al.icao));
+  const iataCall = iataFlight(q);
   const scored: Array<{ tr: Track; score: number; d: number }> = [];
   for (const tr of tracks) {
     const a = tr.ac;
@@ -33,8 +43,9 @@ export function matchLocal(
     const reg = a.reg ? squash(a.reg) : '';
     const type = a.typeCode ?? '';
     let score = Infinity;
-    if (flight === q || reg === q || a.hex === hexQ || type === q) score = 0;
+    if (flight === q || reg === q || a.hex === hexQ || type === q || (iataCall !== null && flight === iataCall)) score = 0;
     else if (flight.startsWith(q) || reg.startsWith(q) || a.hex.startsWith(hexQ) || (q.length >= 2 && type.startsWith(q))) score = 1;
+    else if (airlines.size > 0 && airlines.has(splitCallsign(a.flight)?.code ?? '')) score = 1;
     else if (q.length >= 3 && (flight.includes(q) || reg.includes(q))) score = 2;
     if (score === Infinity) continue;
     const d = center ? haversine(center.lat, center.lon, a.lat, a.lon) : 0;
@@ -49,6 +60,9 @@ export function lookupPlan(query: string): Array<{ kind: LookupKind; value: stri
   const raw = query.trim().toUpperCase().replace(/\s+/g, '');
   const flat = raw.replace(/-/g, '');
   const plan: Array<{ kind: LookupKind; value: string }> = [];
+  // A flight number with the airline's IATA code: its callsign first (NH208 → ANA208).
+  const iataCall = iataFlight(flat);
+  if (iataCall) plan.push({ kind: 'callsign', value: iataCall });
   const isType = /^[A-Z][A-Z0-9]{1,3}$/.test(flat);
   // A known type designator ("B789") is far more likely meant as a type.
   if (isType && typeName(flat)) plan.push({ kind: 'type', value: flat });

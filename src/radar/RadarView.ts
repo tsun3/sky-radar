@@ -1,12 +1,15 @@
+import { airportLabelLong, airportLabelShort, type Airport } from '../data/airportsJp';
 import { colorRole, shapeKind, type ColorRole, type ShapeKind } from '../data/classify';
+import { tagLine1 } from '../data/identity';
 import { pointsSince, type Track } from '../data/tracks';
-import { destination, FT_TO_M, KT_TO_MS, toRad } from '../geo/geo';
+import { destination, FT_TO_M, haversine, initialBearing, KT_TO_MS, toRad } from '../geo/geo';
 import { AzimuthalProjection, type Projection } from '../geo/projection';
 import { cardinals, t } from '../i18n';
 import { distUnitM, fmtAltTag, fmtRange, fmtSpeedTag, units } from '../i18n/format';
 import type { Aircraft } from '../types';
+import { airportRadius, airportTextColor, drawAirportSymbol } from './airportSymbol';
 import { Gestures } from './gestures';
-import { maxLabelsForRange, placeLabels, type LabelRequest, type Rect } from './labels';
+import { maxLabelsForRange, placeLabels, placePointLabels, type LabelRequest, type PointLabelRequest, type Rect } from './labels';
 import { ringValues } from './scale';
 import { COLORS } from './palette';
 import type { SceneItem } from './scene';
@@ -24,6 +27,16 @@ const VECTOR_MAX_PX = 46;
 /** Space kept free beside the scope for the altitude tape and corner instruments. */
 const MARGIN_X = 30;
 const MARGIN_Y = 50;
+/** Largest range (m) at which airports of each rank are drawn, and labelled. */
+const APT_SHOW_M: Record<1 | 2 | 3, number> = { 1: Infinity, 2: 150_000, 3: 40_000 };
+const APT_LABEL_M: Record<1 | 2 | 3, number> = { 1: Infinity, 2: 80_000, 3: 20_000 };
+/** Up to this range airports are labelled with name and code (羽田 HND), beyond it with the code alone. */
+const APT_LONG_M = 60_000;
+/** Largest distance (px) between a tap and an airport symbol that still picks it. */
+const APT_HIT_PX = 18;
+/** Aircraft win a tap unless it is this much nearer to an airport. */
+const AIRCRAFT_BIAS_PX = 6;
+const APT_FONT = `600 9.5px ${FONT}`;
 
 export interface RenderState {
   lat: number;
@@ -35,6 +48,10 @@ export interface RenderState {
   /** Aircraft highlighted (locked or nearest). */
   highlightHex: string | null;
   reducedMotion: boolean;
+  /** Airports and bases to draw (null: hidden by the setting). */
+  airports: readonly Airport[] | null;
+  /** Airport whose details are open (ICAO), ringed. */
+  selectedAirport: string | null;
 }
 
 export interface Geometry {
@@ -55,6 +72,12 @@ interface Drawn {
   color: string;
 }
 
+interface AirportPos {
+  a: Airport;
+  distM: number;
+  brgDeg: number;
+}
+
 interface TrailCache {
   p: Projection;
   v: number;
@@ -66,6 +89,8 @@ interface TrailCache {
 export interface RadarHandlers {
   /** An aircraft was tapped (hex), or empty scope (null). */
   onTap(hex: string | null): void;
+  /** An airport symbol was tapped (ICAO code). */
+  onAirportTap(icao: string): void;
   /** Pinch / wheel: multiply the range by `factor` (> 1 zooms out). */
   onZoom(factor: number): void;
   onZoomEnd(): void;
@@ -92,6 +117,12 @@ export class RadarView {
   private readonly textWidth = new Map<string, number>();
   private readonly trailCache = new WeakMap<Track, TrailCache>();
   private drawn: Array<{ hex: string; x: number; y: number }> = [];
+  /** Airports by distance from the observer (recomputed when the observer moves). */
+  private aptKey = '';
+  private aptList: AirportPos[] = [];
+  private aptDrawn: Array<{ icao: string; x: number; y: number }> = [];
+  /** Airport symbols and names on the scope, which data tags avoid when they can. */
+  private aptRects: Rect[] = [];
   /** Text on the static layer that data tags should not cover. */
   private staticText: { hard: Rect[]; soft: Rect[] } = { hard: [], soft: [] };
 
@@ -365,6 +396,7 @@ export class RadarView {
     ctx.arc(cx, cy, r + 0.5, 0, Math.PI * 2);
     ctx.clip();
 
+    this.drawAirports(ctx, st);
     for (const d of items) this.drawTrail(ctx, d, now);
 
     // Speed vectors (position in 30 s, capped).
@@ -437,6 +469,80 @@ export class RadarView {
     ctx.restore();
 
     this.drawAltTape(ctx, items, sel);
+  }
+
+  /**
+   * Airports, bases and heliports inside the scope, under the aircraft: major
+   * ones at every range, smaller ones as the range narrows; names beside them
+   * where there is room (name and code when zoomed in, the code alone beyond).
+   */
+  private drawAirports(ctx: CanvasRenderingContext2D, st: RenderState): void {
+    this.aptDrawn = [];
+    this.aptRects = [];
+    const list = st.airports;
+    if (!list) return;
+    const key = `${st.lat}|${st.lon}|${list.length}`;
+    if (key !== this.aptKey) {
+      this.aptKey = key;
+      this.aptList = list
+        .map((a) => ({ a, distM: haversine(st.lat, st.lon, a.lat, a.lon), brgDeg: initialBearing(st.lat, st.lon, a.lat, a.lon) }))
+        .sort((x, y) => x.a.rank - y.a.rank || x.distM - y.distM);
+    }
+    const p = this.projection;
+    const onMap = p !== this.proj;
+    const { cx, cy, r } = this.geometry;
+    const shown: Array<{ e: AirportPos; x: number; y: number; rad: number }> = [];
+    for (const e of this.aptList) {
+      if (e.distM > st.rangeM * 1.03) continue;
+      if (st.rangeM > APT_SHOW_M[e.a.rank] && e.a.icao !== st.selectedAirport) continue;
+      const s = onMap ? p.project(e.a.lat, e.a.lon) : p.polar(e.distM, e.brgDeg);
+      if (Math.hypot(s.x - cx, s.y - cy) > r + 4) continue;
+      shown.push({ e, x: s.x, y: s.y, rad: airportRadius(e.a.rank) });
+    }
+    if (shown.length === 0) return;
+
+    for (const d of shown) drawAirportSymbol(ctx, d.x, d.y, d.e.a, d.rad);
+    const sel = st.selectedAirport ? shown.find((d) => d.e.a.icao === st.selectedAirport) : undefined;
+    if (sel) {
+      ctx.strokeStyle = '#e8fbff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(sel.x, sel.y, sel.rad + 5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    const long = st.rangeM <= APT_LONG_M;
+    const reqs: Array<PointLabelRequest & { text: string; color: string }> = [];
+    for (const d of shown) {
+      const a = d.e.a;
+      if (st.rangeM > APT_LABEL_M[a.rank] && d !== sel) continue;
+      const text = long ? airportLabelLong(a) : airportLabelShort(a);
+      reqs.push({ id: a.icao, x: d.x, y: d.y, r: d.rad, w: this.measure(text, APT_FONT) + 2, h: 12, text, color: airportTextColor(a.kind) });
+    }
+    if (sel) {
+      // The ringed airport is labelled first.
+      const i = reqs.findIndex((q) => q.id === sel.e.a.icao);
+      if (i > 0) reqs.unshift(...reqs.splice(i, 1));
+    }
+    const texts = new Map(reqs.map((q) => [q.id, q]));
+    const placed = placePointLabels(reqs, this.geometry, this.staticText);
+    ctx.font = APT_FONT;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(4,8,11,0.9)';
+    for (const pl of placed) {
+      const q = texts.get(pl.id)!;
+      ctx.strokeText(q.text, pl.x + 1, pl.y + pl.h / 2);
+      ctx.fillStyle = pl.id === st.selectedAirport ? '#ffffff' : q.color;
+      ctx.fillText(q.text, pl.x + 1, pl.y + pl.h / 2);
+      this.aptRects.push(pl);
+    }
+    for (const d of shown) {
+      this.aptDrawn.push({ icao: d.e.a.icao, x: d.x, y: d.y });
+      this.aptRects.push({ x: d.x - d.rad - 2, y: d.y - d.rad - 2, w: 2 * d.rad + 4, h: 2 * d.rad + 4 });
+    }
   }
 
   private drawTrail(ctx: CanvasRenderingContext2D, d: Drawn, now: number): void {
@@ -526,14 +632,15 @@ export class RadarView {
     const texts = new Map<string, { l1: string; l2: string; d: Drawn }>();
     const reqs: LabelRequest[] = [];
     for (const d of ordered) {
-      const l1 = d.ac.flight ?? d.ac.reg ?? d.ac.hex.toUpperCase();
+      const l1 = tagLine1(d.ac);
       const l2 = tagLine2(d.ac);
       const w = Math.max(this.measure(l1, f1), this.measure(l2, f2)) + 7;
       texts.set(d.ac.hex, { l1, l2, d });
       reqs.push({ id: d.ac.hex, x: d.x, y: d.y, w, h: 27 });
     }
     const symbols = items.map((d) => ({ id: d.ac.hex, x: d.x, y: d.y, w: 0, h: 0 }));
-    const placed = placeLabels(reqs, symbols, this.geometry, maxLabelsForRange(st.rangeM / 1000), this.staticText, sel !== undefined);
+    const obstacles = this.aptRects.length ? { hard: this.staticText.hard, soft: [...this.staticText.soft, ...this.aptRects] } : this.staticText;
+    const placed = placeLabels(reqs, symbols, this.geometry, maxLabelsForRange(st.rangeM / 1000), obstacles, sel !== undefined);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -646,6 +753,15 @@ export class RadarView {
         bestD = dd;
         best = d.hex;
       }
+    }
+    let apt: { icao: string; d: number } | null = null;
+    for (const d of this.aptDrawn) {
+      const dd = Math.hypot(d.x - x, d.y - y);
+      if (dd <= APT_HIT_PX && (!apt || dd < apt.d)) apt = { icao: d.icao, d: dd };
+    }
+    if (apt && (!best || apt.d + AIRCRAFT_BIAS_PX < bestD)) {
+      this.h.onAirportTap(apt.icao);
+      return;
     }
     const { cx, cy, r } = this.geometry;
     if (best) this.h.onTap(best);

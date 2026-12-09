@@ -10,7 +10,7 @@ const FILTERS: Array<[FilterId, MsgKey]> = [
   ['emg', 'filter.emg'],
 ];
 
-/** すべて／ヘリ／軍用／低空／緊急 with counts. */
+/** すべて／ヘリ／官・軍／低空／緊急 with counts. */
 export class FilterBar {
   readonly root: HTMLElement;
   private readonly items = new Map<FilterId, { btn: HTMLButtonElement; cnt: HTMLElement }>();

@@ -1,8 +1,10 @@
-import { colorRole, isEmergency, isHeli, isLow, isMil } from '../data/classify';
+import { colorRole, isEmergency, isHeli, isLow } from '../data/classify';
+import { airlineLabel, callsignOf, operatorBadge, routeLong, routeShort } from '../data/identity';
+import type { FlightRoute } from '../data/routes';
 import { pointsSince } from '../data/tracks';
 import { typeName } from '../data/typeNames';
 import { signedDelta } from '../geo/geo';
-import { compass16, t, type MsgKey } from '../i18n';
+import { compass16, getLang, t, type MsgKey } from '../i18n';
 import { fmtAlt, fmtAngle, fmtDeg, fmtDist, fmtDuration, fmtNum, fmtSpeed, fmtVRate } from '../i18n/format';
 import { COLORS } from '../radar/RadarView';
 import type { SceneItem, TargetInfo } from '../radar/scene';
@@ -38,6 +40,8 @@ export interface CardData {
   problem: CardProblem | null;
   /** Picked by a tap (true) or the automatic nearest aircraft (false). */
   locked: boolean;
+  /** Departure and arrival (estimated), when known. */
+  route: FlightRoute | null;
   /** Inside the radar range. */
   inRange: boolean;
   /** True heading of the phone, when the compass is on and has a reading. */
@@ -224,17 +228,22 @@ export class TargetCard {
     setText(this.tagText, d.locked ? `${t('card.locked')} ✕` : t('card.nearest'));
     this.tag.title = d.locked ? t('card.release') : '';
     this.tag.setAttribute('aria-label', d.locked ? `${t('card.locked')} — ${t('card.release')}` : t('card.nearest'));
-    setText(this.call, a.flight ?? a.reg ?? a.hex.toUpperCase());
+    setText(this.call, callsignOf(a));
+    // Airline first (全日空 · Boeing 777-300ER · JA791A).
     const model = typeName(a.typeCode) ?? prettyDesc(a.desc) ?? a.typeCode ?? t('card.unknownType');
-    const parts = [model];
-    if (a.flight && a.reg) parts.push(a.reg);
+    const airline = airlineLabel(a);
+    const parts = airline ? [airline, model] : [model];
+    // (Coast guard and police aircraft often send their registration as the callsign.)
+    if (a.flight && a.reg && a.reg !== a.flight) parts.push(a.reg);
     if (a.ownOp) parts.push(a.ownOp);
     setText(this.type, parts.join(' · '));
 
-    // Badges.
+    // Badges, with the route after an emergency (it is what people look for).
     const badges: Array<[string, string]> = [];
     if (isEmergency(a)) badges.push(['emg', emergencyText(a)]);
-    if (isMil(a)) badges.push(['mil', t('badge.mil')]);
+    if (d.route) badges.push(['route', routeShort(d.route, getLang())]);
+    const op = operatorBadge(a);
+    if (op) badges.push(op);
     if (isHeli(a)) badges.push(['heli', t('badge.heli')]);
     if (isLow(a)) badges.push(['low', t('badge.low')]);
     if (a.onGround) badges.push(['ground', t('badge.ground')]);
@@ -243,7 +252,18 @@ export class TargetCard {
     const bk = badges.map((b) => b.join(':')).join('|');
     if (bk !== this.badgeKey) {
       this.badgeKey = bk;
-      this.badges.replaceChildren(...badges.map(([k, text]) => el('span', { class: `badge b-${k}`, text })));
+      this.badges.replaceChildren(
+        ...badges.map(([k, text]) =>
+          k === 'route' && d.route
+            ? el(
+                'span',
+                { class: 'route', attrs: { title: routeLong(d.route) } },
+                el('span', { text }),
+                el('small', { text: t('route.estimated') }),
+              )
+            : el('span', { class: `badge b-${k}`, text }),
+        ),
+      );
     }
 
     // Meta line.

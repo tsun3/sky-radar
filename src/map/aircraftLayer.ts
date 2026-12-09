@@ -1,6 +1,8 @@
 import type { Feature, FeatureCollection, LineString, Point } from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import { isEmergency, shapeKind } from '../data/classify';
+import { tagLine1 } from '../data/identity';
+import { greatCircle, type FlightRoute } from '../data/routes';
 import type { TrackPoint } from '../data/tracks';
 import { destination, NM_TO_M } from '../geo/geo';
 import { t } from '../i18n';
@@ -13,12 +15,18 @@ import { addAircraftIcons, iconId } from './icons';
 const SRC_AC = 'sr-aircraft';
 const SRC_TRAIL = 'sr-trail';
 const SRC_LIMIT = 'sr-limit';
+const SRC_ROUTE = 'sr-route';
 const L_LIMIT = 'sr-limit';
+const L_ROUTE_PAST = 'sr-route-past';
+const L_ROUTE_NEXT = 'sr-route-next';
+const L_ROUTE_END = 'sr-route-end';
 const L_TRAIL = 'sr-trail';
 const L_EMG = 'sr-emg';
 const L_ICON = 'sr-icon';
 const L_LABEL = 'sr-label';
-const LAYERS = [L_LIMIT, L_TRAIL, L_EMG, L_ICON, L_LABEL];
+const LAYERS = [L_LIMIT, L_ROUTE_PAST, L_ROUTE_NEXT, L_ROUTE_END, L_TRAIL, L_EMG, L_ICON, L_LABEL];
+/** The lowest of the aircraft layers: other app layers (airports) go under it. */
+export const AIRCRAFT_BOTTOM_LAYER = L_LIMIT;
 
 /** Zoom from which callsigns are shown, and from which the altitude is added. */
 export const LABEL_ZOOM = 7;
@@ -76,8 +84,9 @@ export function altLabel(a: Aircraft): string {
   return `${fmtAltTag(a.altFt)}${arrow}`;
 }
 
+/** First label line: callsign, with the operator's short tag (海保, 空自…). */
 export function callsignLabel(a: Aircraft): string {
-  return a.flight ?? a.reg ?? a.hex.toUpperCase();
+  return tagLine1(a);
 }
 
 /** Size factor of an aircraft's symbol. */
@@ -129,6 +138,7 @@ export class AircraftLayer {
   private visible = false;
   private trailKey = '';
   private limitKey = '';
+  private routeKey = '';
   private emgShown = true;
   private hasEmg = false;
 
@@ -136,6 +146,7 @@ export class AircraftLayer {
     addAircraftIcons(map);
     const geo = (data: FeatureCollection = EMPTY) => ({ type: 'geojson' as const, data, buffer: 16, maxzoom: 12 });
     map.addSource(SRC_LIMIT, geo());
+    map.addSource(SRC_ROUTE, geo());
     map.addSource(SRC_TRAIL, geo());
     map.addSource(SRC_AC, geo());
     const none = { visibility: 'none' as const };
@@ -145,6 +156,36 @@ export class AircraftLayer {
       source: SRC_LIMIT,
       layout: none,
       paint: { 'line-color': 'rgba(255,204,77,0.7)', 'line-width': 1.5, 'line-dasharray': [4, 3] },
+    });
+    // Estimated route of the selected aircraft: flown part faint, the rest brighter.
+    map.addLayer({
+      id: L_ROUTE_PAST,
+      type: 'line',
+      source: SRC_ROUTE,
+      filter: ['==', ['get', 'p'], 'past'],
+      layout: { ...none, 'line-cap': 'round' },
+      paint: { 'line-color': 'rgba(232,251,255,0.32)', 'line-width': 1.3, 'line-dasharray': [1, 2.6] },
+    });
+    map.addLayer({
+      id: L_ROUTE_NEXT,
+      type: 'line',
+      source: SRC_ROUTE,
+      filter: ['==', ['get', 'p'], 'next'],
+      layout: { ...none, 'line-cap': 'round' },
+      paint: { 'line-color': 'rgba(232,251,255,0.78)', 'line-width': 1.6, 'line-dasharray': [2, 2.4] },
+    });
+    map.addLayer({
+      id: L_ROUTE_END,
+      type: 'circle',
+      source: SRC_ROUTE,
+      filter: ['==', ['geometry-type'], 'Point'],
+      layout: none,
+      paint: {
+        'circle-radius': 4,
+        'circle-color': 'rgba(5,8,11,0.9)',
+        'circle-stroke-color': 'rgba(232,251,255,0.85)',
+        'circle-stroke-width': 1.6,
+      },
     });
     map.addLayer({
       id: L_TRAIL,
@@ -252,6 +293,27 @@ export class AircraftLayer {
       }
     }
     (this.map.getSource(SRC_TRAIL) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features });
+  }
+
+  /**
+   * Estimated route of the selected aircraft at (lat, lon): great circles from
+   * the departure airport to the aircraft and on to the arrival (null: none).
+   */
+  setRoute(route: FlightRoute | null, lat: number, lon: number): void {
+    const key = route ? `${route.from.code}|${route.to.code}|${lat.toFixed(2)}|${lon.toFixed(2)}` : '';
+    if (key === this.routeKey) return;
+    this.routeKey = key;
+    const features: Feature[] = [];
+    if (route) {
+      const here = { lat, lon };
+      features.push(
+        { type: 'Feature', geometry: { type: 'LineString', coordinates: greatCircle(route.from, here) }, properties: { p: 'past' } },
+        { type: 'Feature', geometry: { type: 'LineString', coordinates: greatCircle(here, route.to) }, properties: { p: 'next' } },
+        { type: 'Feature', geometry: { type: 'Point', coordinates: [route.from.lon, route.from.lat] }, properties: {} },
+        { type: 'Feature', geometry: { type: 'Point', coordinates: [route.to.lon, route.to.lat] }, properties: {} },
+      );
+    }
+    (this.map.getSource(SRC_ROUTE) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features });
   }
 
   /** Dashed circle around the fetched area (null: hidden). */
